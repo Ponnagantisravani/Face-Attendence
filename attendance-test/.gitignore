@@ -1,0 +1,20 @@
+node_modules/
+.env
+.env.local
+*.log
+dist/
+build/
+.expo/
+android/
+ios/
+
+# Keep student roster CSV and generated one-time PINs out of git
+backend/data/students.csv
+backend/data/*pins*
+backend/data/*.csv
+
+# Firebase credentials and mobile local env
+mobile/google-services.json
+mobile/.env
+backend/*serviceAccount*.json
+backend/firebase-*.json

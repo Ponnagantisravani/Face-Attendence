@@ -1,0 +1,30 @@
+{
+  "name": "attendance-test-backend",
+  "version": "1.0.0",
+  "description": "Standalone proxy-proof classroom attendance backend (Node.js + Neon PostgreSQL + Render)",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "migrate": "node src/db/migrate.js",
+    "seed": "node src/db/seed.js",
+    "import:students": "node src/db/importStudents.js",
+    "demo:seed": "node src/db/demoData.js seed",
+    "demo:clean": "node src/db/demoData.js clean",
+    "delete-demo-data": "node src/db/demoData.js clean",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "firebase-admin": "^12.7.0",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.13.1"
+  }
+}
