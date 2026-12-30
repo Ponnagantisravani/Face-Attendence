@@ -73,6 +73,8 @@ async function createHttpTestServer({ nodeEnv = 'development' } = {}) {
   const attempts = [];
   const auditLogs = [];
   const faceResetAuditLogs = [];
+  const passwordResetAuditLogs = [];
+  const enrollmentWindows = [];
 
   const userProvider = {
     async findByIdentifier(id) {
@@ -115,6 +117,61 @@ async function createHttpTestServer({ nodeEnv = 'development' } = {}) {
       return { studentId, previousDeviceId: prev, facultyId, reason };
     },
     async updateFcmToken(id, token) { users.get(id).fcm_token = token; },
+    async updateUserPassword(id, passwordHash) {
+      const u = users.get(id);
+      u.password_hash = passwordHash;
+      u.must_change_password = false;
+      u.password_changed_at = new Date();
+      return { id, must_change_password: false, password_changed_at: u.password_changed_at };
+    },
+    async resetUserPasswordWithAudit({ studentId, facultyId, reason, commonPasswordHash }) {
+      const u = users.get(studentId);
+      if (!u) return null;
+      u.password_hash = commonPasswordHash;
+      u.must_change_password = true;
+      u.password_changed_at = null;
+      const auditLog = {
+        id: crypto.randomUUID(),
+        student_id: studentId,
+        faculty_id: facultyId,
+        reason,
+        reset_at: new Date(),
+      };
+      passwordResetAuditLogs.push(auditLog);
+      return {
+        studentId,
+        rollNumber: u.roll_number,
+        passwordReset: true,
+        mustChangePassword: true,
+        auditLog,
+      };
+    },
+    async listStudentsForFaculty({ section, search, includeDemo = false } = {}) {
+      return [...users.values()]
+        .filter(u => {
+          const roles = u.roles || [u.role];
+          const isStuOrCoord = roles.includes('student') || roles.includes('coordinator');
+          if (!isStuOrCoord) return false;
+          if (!includeDemo && u.section === 'DEMO') return false;
+          if (section && String(u.section) !== String(section)) return false;
+          if (search) {
+            const q = String(search).toLowerCase();
+            if (!u.full_name.toLowerCase().includes(q) && !u.roll_number.toLowerCase().includes(q)) return false;
+          }
+          return true;
+        })
+        .map(u => ({
+          id: u.id,
+          rollNumber: u.roll_number,
+          fullName: u.full_name,
+          section: u.section || null,
+          role: u.role,
+          roles: u.roles || [u.role],
+          deviceBound: Boolean(u.bound_device_id),
+          faceEnrolled: embeddings.has(u.id) || demoEmbeddings.has(u.id),
+          mustChangePassword: Boolean(u.must_change_password),
+        }));
+    },
     async listSubjects() { return subjects; },
     async findSubjectById(id) { return subjects.find(s => s.id === id) || null; },
     async isStudentEnrolled(subjectId, studentId) { return users.has(studentId); },
@@ -329,11 +386,65 @@ async function createHttpTestServer({ nodeEnv = 'development' } = {}) {
       faceResetAuditLogs.push(auditLog);
       return { studentId, faceReset: true, hadEmbedding, auditLog };
     },
+    async closeExpiredEnrollmentWindows() {
+      const now = Date.now();
+      for (const w of enrollmentWindows) {
+        if (w.status === 'OPEN' && new Date(w.expires_at).getTime() <= now) {
+          w.status = 'CLOSED';
+          w.closed_at = w.closed_at || new Date(w.expires_at);
+        }
+      }
+    },
+    async getOpenEnrollmentWindow() {
+      await this.closeExpiredEnrollmentWindows();
+      return enrollmentWindows.find(w => w.status === 'OPEN') || null;
+    },
+    async getOpenEnrollmentWindowForSection(section) {
+      await this.closeExpiredEnrollmentWindows();
+      return enrollmentWindows.find(w => w.status === 'OPEN' && w.section === String(section)) || null;
+    },
+    async openEnrollmentWindow({ section, facultyId, durationMinutes = 15 }) {
+      await this.closeExpiredEnrollmentWindows();
+      if (enrollmentWindows.some(w => w.status === 'OPEN')) {
+        const err = new Error('Another enrollment window is currently open. Close it before opening a new section.');
+        err.status = 409;
+        err.code = 'ENROLLMENT_WINDOW_ACTIVE';
+        throw err;
+      }
+      const now = new Date();
+      const row = {
+        id: crypto.randomUUID(),
+        section: String(section),
+        opened_by: facultyId,
+        closed_by: null,
+        duration_minutes: durationMinutes,
+        status: 'OPEN',
+        opened_at: now,
+        expires_at: new Date(now.getTime() + durationMinutes * 60 * 1000),
+        closed_at: null,
+      };
+      enrollmentWindows.push(row);
+      return row;
+    },
+    async closeEnrollmentWindowById(windowId, facultyId) {
+      const w = enrollmentWindows.find(x => x.id === windowId);
+      if (!w) return null;
+      w.status = 'CLOSED';
+      w.closed_by = facultyId;
+      w.closed_at = new Date();
+      return w;
+    },
+    async listRecentEnrollmentWindows(limit = 15) {
+      await this.closeExpiredEnrollmentWindows();
+      return [...enrollmentWindows].reverse().slice(0, limit);
+    },
   };
 
   const testConfig = {
     nodeEnv,
-    corsOrigins: ['http://localhost:5173'],
+    corsOrigins: ['http://localhost:5173', 'https://face-attendence-a1y2.onrender.com'],
+    commonFirstLoginPassword: '123456',
+    enrollmentWindowMinutes: 15,
     loginMaxFailedAttempts: 5,
     loginRateWindowMs: 900_000,
     embeddingEncryptionKey: process.env.EMBEDDING_ENCRYPTION_KEY,
@@ -365,7 +476,18 @@ async function createHttpTestServer({ nodeEnv = 'development' } = {}) {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
-  return { server, baseUrl, sessions, attendanceService, users, faceResetAuditLogs, embeddings, demoEmbeddings };
+  return {
+    server,
+    baseUrl,
+    sessions,
+    attendanceService,
+    users,
+    faceResetAuditLogs,
+    passwordResetAuditLogs,
+    enrollmentWindows,
+    embeddings,
+    demoEmbeddings,
+  };
 }
 
 async function api(baseUrl, path, { method = 'GET', token, deviceId, body } = {}) {
@@ -436,6 +558,14 @@ test('HTTP end-to-end: login, device binding + faculty reset, coordinator-only s
     const stuToken = stuRebind.data.token;
     const coordToken = coordLogin.data.token;
     const facToken = facLogin.data.token;
+
+    // Open Section 1 enrollment window so student can enroll face
+    const openWin = await api(baseUrl, '/api/attendance/enrollment-windows', {
+      method: 'POST',
+      token: facToken,
+      body: { section: '1' },
+    });
+    assert.equal(openWin.status, 201);
 
     // Enroll face
     const stuEmbedding = makeEmbedding(1);
@@ -659,6 +789,14 @@ test('Faculty can reset student face enrollment with reason + audit log, and coo
     assert.equal(coordLogin.data.user.role, 'coordinator');
     assert.equal(coordLogin.data.user.section, '3');
     const coordToken = coordLogin.data.token;
+
+    // Open Section 3 enrollment window so roster coordinator can enroll face
+    const openWin3 = await api(baseUrl, '/api/attendance/enrollment-windows', {
+      method: 'POST',
+      token: facToken,
+      body: { section: '3' },
+    });
+    assert.equal(openWin3.status, 201);
 
     // 1. Coordinator enrolls their own face (no faculty approval needed)
     const coordVec = makeEmbedding(77);
@@ -910,6 +1048,14 @@ test('Live session statuses (Present, Camera not opened, Face mismatch, Not conn
     assert.equal(emptyStats.data.overallPercentage, null);
     assert.equal(emptyStats.data.subjects.length, 0);
 
+    // Open Section 1 enrollment window so stu1 & stu2 can enroll faces
+    const openWin1 = await api(baseUrl, '/api/attendance/enrollment-windows', {
+      method: 'POST',
+      token: fac.data.token,
+      body: { section: '1' },
+    });
+    assert.equal(openWin1.status, 201);
+
     // Enroll stu1 and stu2
     const vec1 = makeEmbedding(11);
     const vec2 = makeEmbedding(22);
@@ -1153,10 +1299,10 @@ test('Dev-only DEMO workflow: separate 128-d face store + threshold, Class found
   }
 });
 
-test('Multi-role account (324103210170) has student, coordinator, and faculty access with password 123456', async () => {
+test('Multi-role account (324103210170) has student, coordinator, and faculty access and CANNOT use common password', async () => {
   const { server, baseUrl, users } = await createHttpTestServer({ nodeEnv: 'development' });
   try {
-    const sravaniHash = await bcrypt.hash('123456', 4);
+    const sravaniHash = await bcrypt.hash('FacultySecret!9', 4);
     const sravaniId = '77777777-7777-7777-7777-777777777777';
     users.set(sravaniId, {
       id: sravaniId,
@@ -1171,12 +1317,21 @@ test('Multi-role account (324103210170) has student, coordinator, and faculty ac
       roles: ['student', 'coordinator', 'faculty'],
       consent_given_at: null,
       bound_device_id: null,
+      must_change_password: false,
     });
 
-    // 1. Faculty Web login (no deviceId required)
-    const webLogin = await api(baseUrl, '/api/auth/login', {
+    // 0. Faculty account MUST NEVER accept the common first-time password
+    const commonTry = await api(baseUrl, '/api/auth/login', {
       method: 'POST',
       body: { identifier: '324103210170', password: '123456' },
+    });
+    assert.equal(commonTry.status, 403);
+    assert.equal(commonTry.data.code, 'FACULTY_COMMON_PASSWORD_FORBIDDEN');
+
+    // 1. Faculty Web login with personal faculty password (no deviceId required)
+    const webLogin = await api(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { identifier: '324103210170', password: 'FacultySecret!9' },
     });
     assert.equal(webLogin.status, 200);
     assert.deepEqual(webLogin.data.user.roles, ['student', 'coordinator', 'faculty']);
@@ -1185,7 +1340,7 @@ test('Multi-role account (324103210170) has student, coordinator, and faculty ac
     const mobileFirst = await api(baseUrl, '/api/auth/login', {
       method: 'POST',
       deviceId: 'SRAVANI-PHONE',
-      body: { rollNumber: '324103210170', pin: '123456' },
+      body: { rollNumber: '324103210170', pin: 'FacultySecret!9' },
     });
     assert.equal(mobileFirst.status, 200);
     assert.equal(mobileFirst.data.user.deviceBound, true);
@@ -1202,7 +1357,7 @@ test('Multi-role account (324103210170) has student, coordinator, and faculty ac
     const otherPhone = await api(baseUrl, '/api/auth/login', {
       method: 'POST',
       deviceId: 'OTHER-PHONE',
-      body: { rollNumber: '324103210170', pin: '123456' },
+      body: { rollNumber: '324103210170', pin: 'FacultySecret!9' },
     });
     assert.equal(otherPhone.status, 403);
     assert.equal(otherPhone.data.code, 'DEVICE_MISMATCH');
@@ -1259,6 +1414,288 @@ test('Multi-role account (324103210170) has student, coordinator, and faculty ac
     assert.equal(okOverride.status, 200);
     assert.equal(okOverride.data.record.status, 'ABSENT');
     assert.equal(okOverride.data.auditLog.reason, 'Verified override test');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('15-min enrollment window, mandatory personal password, password reset audit, strict coordinator limits & Render CORS', async () => {
+  const { server, baseUrl, users, enrollmentWindows, passwordResetAuditLogs } = await createHttpTestServer({
+    nodeEnv: 'production',
+  });
+  try {
+    const commonHash = await bcrypt.hash('123456', 4);
+    const stuSec1Id = '88888888-8888-8888-8888-888888888881';
+    const coordSec3Id = '88888888-8888-8888-8888-888888888883';
+
+    users.set(stuSec1Id, {
+      id: stuSec1Id,
+      roll_number: '324103210010',
+      email: '324103210010@student.college.local',
+      full_name: 'Window Student',
+      section: '1',
+      password_hash: commonHash,
+      role: 'student',
+      roles: ['student'],
+      consent_given_at: null,
+      bound_device_id: null,
+      must_change_password: true,
+    });
+    users.set(coordSec3Id, {
+      id: coordSec3Id,
+      roll_number: '324103210147',
+      email: '324103210147@student.college.local',
+      full_name: 'Pure Coordinator',
+      section: '3',
+      password_hash: commonHash,
+      role: 'coordinator',
+      roles: ['student', 'coordinator'],
+      consent_given_at: null,
+      bound_device_id: null,
+      must_change_password: true,
+    });
+
+    // CORS check for Render faculty website origin (preflight avoids live DB call in offline test)
+    const corsRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://face-attendence-a1y2.onrender.com',
+        'Access-Control-Request-Method': 'POST',
+      },
+    });
+    assert.equal(
+      corsRes.headers.get('access-control-allow-origin'),
+      'https://face-attendence-a1y2.onrender.com'
+    );
+
+    // Built Faculty Website is served from backend/public/ at "/"
+    const webHome = await fetch(`${baseUrl}/`);
+    assert.equal(webHome.status, 200);
+    const webHtml = await webHome.text();
+    assert.ok(webHtml.includes('Attendance — Faculty Portal'));
+
+    const facLogin = await api(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'faculty1@college.test', password: 'TestPass123!' },
+    });
+    assert.equal(facLogin.status, 200);
+    const facToken = facLogin.data.token;
+
+    // Faculty cannot reset a faculty account to common password
+    const badFacReset = await api(
+      baseUrl,
+      `/api/attendance/students/cccccccc-cccc-cccc-cccc-cccccccccccc/reset-password`,
+      {
+        method: 'POST',
+        token: facToken,
+        body: { reason: 'Should fail on faculty' },
+      }
+    );
+    assert.equal(badFacReset.status, 403);
+    assert.equal(badFacReset.data.code, 'CANNOT_RESET_FACULTY_TO_COMMON');
+
+    // 1. First login blocked when enrollment window is closed
+    const closedLogin = await api(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      deviceId: 'WIN-PHONE-1',
+      body: { rollNumber: '324103210010', pin: '123456' },
+    });
+    assert.equal(closedLogin.status, 403);
+    assert.equal(closedLogin.data.code, 'ENROLLMENT_WINDOW_CLOSED');
+
+    // 2. Faculty opens 15-min window for Section 1
+    const win1 = await api(baseUrl, '/api/attendance/enrollment-windows', {
+      method: 'POST',
+      token: facToken,
+      body: { section: '1' },
+    });
+    assert.equal(win1.status, 201);
+    assert.equal(win1.data.window.section, '1');
+    assert.equal(win1.data.window.durationMinutes, 15);
+
+    // Second open window blocked (strictly one section at a time)
+    const win2Blocked = await api(baseUrl, '/api/attendance/enrollment-windows', {
+      method: 'POST',
+      token: facToken,
+      body: { section: '3' },
+    });
+    assert.equal(win2Blocked.status, 409);
+    assert.equal(win2Blocked.data.code, 'ENROLLMENT_WINDOW_ACTIVE');
+
+    // Section 3 coordinator still blocked while only Section 1 is open
+    const wrongSecLogin = await api(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      deviceId: 'WIN-COORD-PHONE',
+      body: { rollNumber: '324103210147', pin: '123456' },
+    });
+    assert.equal(wrongSecLogin.status, 403);
+    assert.equal(wrongSecLogin.data.code, 'ENROLLMENT_WINDOW_CLOSED');
+
+    // Section 1 student logs in with common password during open window
+    const stuLogin = await api(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      deviceId: 'WIN-PHONE-1',
+      body: { rollNumber: '324103210010', pin: '123456' },
+    });
+    assert.equal(stuLogin.status, 200);
+    assert.equal(stuLogin.data.user.mustChangePassword, true);
+    const stuToken = stuLogin.data.token;
+
+    // Must enroll face BEFORE setting personal password
+    const earlyPw = await api(baseUrl, '/api/auth/set-password', {
+      method: 'POST',
+      token: stuToken,
+      body: { newPassword: 'MyOwnPassword99' },
+    });
+    assert.equal(earlyPw.status, 403);
+    assert.equal(earlyPw.data.code, 'FACE_ENROLLMENT_REQUIRED');
+
+    // Enroll face succeeds while Section 1 window is open
+    const stuVec = makeEmbedding(88);
+    const stuEnroll = await api(baseUrl, '/api/attendance/enroll', {
+      method: 'POST',
+      token: stuToken,
+      body: { consentAccepted: true, embedding: stuVec },
+    });
+    assert.equal(stuEnroll.status, 201);
+
+    // Setting password equal to common password rejected
+    const sameAsCommon = await api(baseUrl, '/api/auth/set-password', {
+      method: 'POST',
+      token: stuToken,
+      body: { newPassword: '123456' },
+    });
+    assert.equal(sameAsCommon.status, 400);
+    assert.equal(sameAsCommon.data.code, 'PASSWORD_SAME_AS_COMMON');
+
+    // Setting personal password succeeds
+    const setPwOk = await api(baseUrl, '/api/auth/set-password', {
+      method: 'POST',
+      token: stuToken,
+      body: { newPassword: 'MyOwnPassword99' },
+    });
+    assert.equal(setPwOk.status, 200);
+    assert.equal(setPwOk.data.mustChangePassword, false);
+
+    // Auto-close simulation: expire Section 1 window -> Section 3 can now open!
+    enrollmentWindows[0].expires_at = new Date(Date.now() - 1000);
+    const win3 = await api(baseUrl, '/api/attendance/enrollment-windows', {
+      method: 'POST',
+      token: facToken,
+      body: { section: '3' },
+    });
+    assert.equal(win3.status, 201);
+    assert.equal(win3.data.window.section, '3');
+
+    // Student with personal password can STILL log in even though Section 1 window closed
+    const stuLater = await api(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      deviceId: 'WIN-PHONE-1',
+      body: { rollNumber: '324103210010', password: 'MyOwnPassword99' },
+    });
+    assert.equal(stuLater.status, 200);
+    assert.equal(stuLater.data.user.mustChangePassword, false);
+
+    // Coordinator signs in during Section 3 window & enrolls face
+    const coordLogin = await api(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      deviceId: 'WIN-COORD-PHONE',
+      body: { rollNumber: '324103210147', pin: '123456' },
+    });
+    assert.equal(coordLogin.status, 200);
+    const coordToken = coordLogin.data.token;
+    const coordVec = makeEmbedding(147);
+    await api(baseUrl, '/api/attendance/enroll', {
+      method: 'POST',
+      token: coordToken,
+      body: { consentAccepted: true, embedding: coordVec },
+    });
+
+    // Session start blocked until coordinator changes common password
+    const blockedStart = await api(baseUrl, '/api/attendance/sessions', {
+      method: 'POST',
+      token: coordToken,
+      body: { subjectId: '11111111-1111-1111-1111-111111111111', section: '3' },
+    });
+    assert.equal(blockedStart.status, 403);
+    assert.equal(blockedStart.data.code, 'PASSWORD_CHANGE_REQUIRED');
+
+    // Coordinator sets personal password -> closes window early -> starts session
+    assert.equal(
+      (await api(baseUrl, '/api/auth/set-password', {
+        method: 'POST',
+        token: coordToken,
+        body: { newPassword: 'CoordPassword!23' },
+      })).status,
+      200
+    );
+    assert.equal(
+      (await api(baseUrl, `/api/attendance/enrollment-windows/${win3.data.window.id}/close`, {
+        method: 'POST',
+        token: facToken,
+      })).status,
+      200
+    );
+
+    const coordSess = await api(baseUrl, '/api/attendance/sessions', {
+      method: 'POST',
+      token: coordToken,
+      body: { subjectId: '11111111-1111-1111-1111-111111111111', section: '3' },
+    });
+    assert.equal(coordSess.status, 201);
+    const sessId = coordSess.data.session.id;
+
+    // Coordinator dashboard returns LIVE COUNTS ONLY (no roster, present, absent, failedAttempts, auditLogs)
+    const coordDash = await api(baseUrl, `/api/attendance/sessions/${sessId}/dashboard`, {
+      token: coordToken,
+    });
+    assert.equal(coordDash.status, 200);
+    assert.ok(coordDash.data.summary);
+    assert.equal(coordDash.data.roster, undefined);
+    assert.equal(coordDash.data.present, undefined);
+    assert.equal(coordDash.data.absent, undefined);
+    assert.equal(coordDash.data.failedAttempts, undefined);
+    assert.equal(coordDash.data.auditLogs, undefined);
+
+    // Pure coordinator is strictly forbidden from faculty routes
+    assert.equal((await api(baseUrl, '/api/attendance/sessions', { token: coordToken })).status, 403);
+    assert.equal((await api(baseUrl, '/api/attendance/students', { token: coordToken })).status, 403);
+    assert.equal((await api(baseUrl, '/api/attendance/enrollment-windows', { token: coordToken })).status, 403);
+    assert.equal(
+      (await api(baseUrl, '/api/attendance/enrollment-windows', {
+        method: 'POST',
+        token: coordToken,
+        body: { section: '1' },
+      })).status,
+      403
+    );
+    assert.equal(
+      (await api(baseUrl, `/api/attendance/sessions/${sessId}/override`, {
+        method: 'PATCH',
+        token: coordToken,
+        body: { studentId: stuSec1Id, newStatus: 'PRESENT', reason: 'Illegal coord override' },
+      })).status,
+      403
+    );
+    assert.equal(
+      (await api(baseUrl, `/api/attendance/students/${stuSec1Id}/reset-password`, {
+        method: 'POST',
+        token: coordToken,
+        body: { reason: 'Illegal coord reset' },
+      })).status,
+      403
+    );
+
+    // Faculty resets student password with mandatory reason -> writes password_reset_audit_logs
+    const pwReset = await api(baseUrl, `/api/attendance/students/${stuSec1Id}/reset-password`, {
+      method: 'POST',
+      token: facToken,
+      body: { reason: 'Student forgot password' },
+    });
+    assert.equal(pwReset.status, 200);
+    assert.equal(pwReset.data.mustChangePassword, true);
+    assert.equal(passwordResetAuditLogs.length, 1);
+    assert.equal(passwordResetAuditLogs[0].reason, 'Student forgot password');
   } finally {
     await new Promise(resolve => server.close(resolve));
   }

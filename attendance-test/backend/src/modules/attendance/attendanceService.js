@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const { encryptEmbedding, decryptEmbedding } = require('./crypto');
 const { validateEmbedding, normalizeVector, cosineSimilarity } = require('./similarity');
 const { notifySessionStarted } = require('./fcmNotifier');
@@ -56,6 +57,24 @@ class AttendanceService {
 
     if (isDemo && this.config.nodeEnv !== 'development') {
       throw new HttpError(403, 'Demo face enrollment is disabled outside development mode.', 'DEMO_DISABLED');
+    }
+
+    const hasFaculty = Boolean(
+      user && (user.role === 'faculty' || (Array.isArray(user.roles) && user.roles.includes('faculty')))
+    );
+    if (
+      !isDemo &&
+      !hasFaculty &&
+      typeof this.repository.getOpenEnrollmentWindowForSection === 'function'
+    ) {
+      const openWin = await this.repository.getOpenEnrollmentWindowForSection(user?.section);
+      if (!openWin) {
+        throw new HttpError(
+          403,
+          `Enrollment window is closed for Section ${user?.section || '?'}. Ask faculty to open the 15-minute enrollment window first.`,
+          'ENROLLMENT_WINDOW_CLOSED'
+        );
+      }
     }
 
     const expectedDim = isDemo
@@ -127,6 +146,19 @@ class AttendanceService {
     }
     if (isDemoSection && coordinator && coordinator.section !== 'DEMO') {
       throw new HttpError(403, 'Only the DEMO coordinator can start DEMO section sessions.', 'DEMO_COORDINATOR_ONLY');
+    }
+
+    const coordHasFaculty = Boolean(
+      coordinator &&
+        (coordinator.role === 'faculty' ||
+          (Array.isArray(coordinator.roles) && coordinator.roles.includes('faculty')))
+    );
+    if (!coordHasFaculty && coordinator?.must_change_password) {
+      throw new HttpError(
+        403,
+        'Set your personal password before starting an attendance session.',
+        'PASSWORD_CHANGE_REQUIRED'
+      );
     }
 
     const subject = await this.userProvider.findSubjectById(subjectId);
@@ -414,6 +446,17 @@ class AttendanceService {
       await this._recordFailure(studentId, sessionId, 'DEVICE_ID_REQUIRED', null, currentTime);
       throw new HttpError(400, 'deviceId (body.deviceId or x-device-id header) is required.', 'DEVICE_ID_REQUIRED');
     }
+
+    const stuHasFaculty = Boolean(
+      user.role === 'faculty' || (Array.isArray(user.roles) && user.roles.includes('faculty'))
+    );
+    if (!stuHasFaculty && user.must_change_password) {
+      throw new HttpError(
+        403,
+        'Set your personal password before marking attendance.',
+        'PASSWORD_CHANGE_REQUIRED'
+      );
+    }
     if (user?.bound_device_id && user.bound_device_id !== cleanDeviceId) {
       await this._recordFailure(studentId, sessionId, 'DEVICE_MISMATCH', null, currentTime);
       throw new HttpError(
@@ -640,8 +683,9 @@ class AttendanceService {
 
   /**
    * Step 7: Faculty live dashboard — Present, Absent, Failed Attempts, and Audit Logs.
+   * When `includeDetails === false` (pure student coordinator), returns ONLY live counts.
    */
-  async getSessionDashboard(sessionId) {
+  async getSessionDashboard(sessionId, { includeDetails = true } = {}) {
     const session = await this.repository.getSessionById(sessionId);
     if (!session) {
       throw new HttpError(404, 'Attendance session not found.', 'SESSION_NOT_FOUND');
@@ -786,37 +830,164 @@ class AttendanceService {
       };
     });
 
+    const sessionPayload = {
+      id: session.id,
+      subjectId: session.subject_id,
+      section: session.section,
+      subjectCode: subject?.code || 'UNKNOWN',
+      subjectName: subject?.name || 'Unknown Subject',
+      sessionType: session.session_type,
+      sessionLabel: session.session_type === 'LAB' ? 'Lab' : 'Theory',
+      durationMinutes: session.duration_minutes,
+      startedAt: session.started_at,
+      codeExpiresAt: session.code_expires_at,
+      endsAt: session.ends_at,
+      status: session.status,
+      codeActive,
+    };
+
+    const summaryPayload = {
+      totalEnrolled: enrolledStudents.length,
+      presentCount: present.length,
+      absentCount: absent.length,
+      cameraNotOpenedCount,
+      faceMismatchCount,
+      notConnectedCount,
+      reviewCount: cameraNotOpenedCount + faceMismatchCount,
+      failedAttemptsCount: formattedFailures.length,
+    };
+
+    // Pure coordinators receive live counts ONLY — never student rosters, failures, or audit logs
+    if (!includeDetails) {
+      return {
+        session: sessionPayload,
+        summary: summaryPayload,
+      };
+    }
+
     return {
-      session: {
-        id: session.id,
-        subjectId: session.subject_id,
-        section: session.section,
-        subjectCode: subject?.code || 'UNKNOWN',
-        subjectName: subject?.name || 'Unknown Subject',
-        sessionType: session.session_type,
-        sessionLabel: session.session_type === 'LAB' ? 'Lab' : 'Theory',
-        durationMinutes: session.duration_minutes,
-        startedAt: session.started_at,
-        codeExpiresAt: session.code_expires_at,
-        endsAt: session.ends_at,
-        status: session.status,
-        codeActive,
-      },
-      summary: {
-        totalEnrolled: enrolledStudents.length,
-        presentCount: present.length,
-        absentCount: absent.length,
-        cameraNotOpenedCount,
-        faceMismatchCount,
-        notConnectedCount,
-        reviewCount: cameraNotOpenedCount + faceMismatchCount,
-        failedAttemptsCount: formattedFailures.length,
-      },
+      session: sessionPayload,
+      summary: summaryPayload,
       roster,
       present,
       absent,
       failedAttempts: formattedFailures,
       auditLogs: formattedAudit,
+    };
+  }
+
+  /**
+   * Faculty-only: list current active enrollment window + recent window history.
+   */
+  async getEnrollmentWindowsStatus() {
+    const [activeWindow, recentWindows] = await Promise.all([
+      this.repository.getOpenEnrollmentWindow(),
+      this.repository.listRecentEnrollmentWindows(15),
+    ]);
+    return {
+      activeWindow: activeWindow ? this._formatEnrollmentWindow(activeWindow) : null,
+      windows: recentWindows.map(w => this._formatEnrollmentWindow(w)),
+    };
+  }
+
+  async openEnrollmentWindow(facultyId, { section }) {
+    const cleanSection = String(section || '').trim();
+    const allowedSections =
+      this.config.nodeEnv === 'development'
+        ? ['1', '2', '3', '4', 'DEMO']
+        : ['1', '2', '3', '4'];
+
+    if (!allowedSections.includes(cleanSection)) {
+      throw new HttpError(400, 'section must be one of: 1, 2, 3, 4.', 'INVALID_SECTION');
+    }
+
+    const durationMinutes = this.config.enrollmentWindowMinutes || 15;
+    const row = await this.repository.openEnrollmentWindow({
+      section: cleanSection,
+      facultyId,
+      durationMinutes,
+    });
+
+    return {
+      window: this._formatEnrollmentWindow(row),
+    };
+  }
+
+  async closeEnrollmentWindow(facultyId, windowId) {
+    if (!windowId) {
+      throw new HttpError(400, 'windowId is required.', 'WINDOW_ID_REQUIRED');
+    }
+    const row = await this.repository.closeEnrollmentWindowById(windowId, facultyId);
+    if (!row) {
+      throw new HttpError(404, 'Enrollment window not found.', 'WINDOW_NOT_FOUND');
+    }
+    return {
+      window: this._formatEnrollmentWindow(row),
+    };
+  }
+
+  async listStudentsForFaculty({ section, search, limit } = {}) {
+    const students = await this.userProvider.listStudentsForFaculty({
+      section: section || undefined,
+      search: search || undefined,
+      limit,
+      includeDemo: this.config.nodeEnv === 'development',
+    });
+    return { students };
+  }
+
+  async resetStudentPassword(facultyId, studentId, { reason }) {
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 3) {
+      throw new HttpError(
+        400,
+        'A reason (at least 3 characters) is required to reset a student password.',
+        'REASON_REQUIRED'
+      );
+    }
+
+    const student = await this.userProvider.findById(studentId);
+    if (!student) {
+      throw new HttpError(404, 'Student not found.', 'STUDENT_NOT_FOUND');
+    }
+
+    const hasFaculty = Boolean(
+      student.role === 'faculty' ||
+        (Array.isArray(student.roles) && student.roles.includes('faculty'))
+    );
+    if (hasFaculty) {
+      throw new HttpError(
+        403,
+        'Faculty accounts cannot be reset to the common student password.',
+        'CANNOT_RESET_FACULTY_TO_COMMON'
+      );
+    }
+
+    const commonPassword = String(this.config.commonFirstLoginPassword || '123456');
+    const commonPasswordHash = await bcrypt.hash(commonPassword, 10);
+
+    return this.userProvider.resetUserPasswordWithAudit({
+      studentId,
+      facultyId,
+      reason: cleanReason,
+      commonPasswordHash,
+    });
+  }
+
+  _formatEnrollmentWindow(row) {
+    const now = Date.now();
+    const expiresMs = new Date(row.expires_at).getTime();
+    const isOpen = row.status === 'OPEN' && expiresMs > now;
+    return {
+      id: row.id,
+      section: row.section,
+      status: isOpen ? 'OPEN' : 'CLOSED',
+      durationMinutes: row.duration_minutes,
+      openedBy: row.opened_by,
+      closedBy: row.closed_by || null,
+      openedAt: row.opened_at,
+      expiresAt: row.expires_at,
+      closedAt: row.closed_at || null,
     };
   }
 

@@ -168,6 +168,19 @@ export async function apiUpdateDeviceToken(fcmToken: string): Promise<{ updated:
   });
 }
 
+export async function apiSetPassword(newPassword: string): Promise<{
+  passwordUpdated: boolean;
+  mustChangePassword: boolean;
+}> {
+  return request<{ passwordUpdated: boolean; mustChangePassword: boolean }>(
+    '/api/auth/set-password',
+    {
+      method: 'POST',
+      body: { newPassword },
+    }
+  );
+}
+
 export async function apiEnrollFace(params: {
   consentAccepted: boolean;
   embedding: number[];

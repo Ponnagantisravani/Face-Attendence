@@ -34,8 +34,8 @@ function createAttendanceRouter({ attendanceService }) {
     }
   });
 
-  // GET /api/attendance/sessions
-  router.get('/sessions', requireAuth, requireRole('coordinator', 'faculty'), async (req, res, next) => {
+  // GET /api/attendance/sessions (faculty-only; coordinators cannot browse past sessions)
+  router.get('/sessions', requireAuth, requireRole('faculty'), async (req, res, next) => {
     try {
       const sessions = await attendanceService.listSessions({
         subjectId: req.query.subjectId,
@@ -113,14 +113,18 @@ function createAttendanceRouter({ attendanceService }) {
     }
   );
 
-  // GET /api/attendance/sessions/:sessionId/dashboard (faculty live view)
+  // GET /api/attendance/sessions/:sessionId/dashboard
+  // Faculty receive full roster, failures, and audit logs; pure coordinators receive live counts ONLY.
   router.get(
     '/sessions/:sessionId/dashboard',
     requireAuth,
     requireRole('faculty', 'coordinator'),
     async (req, res, next) => {
       try {
-        const dashboard = await attendanceService.getSessionDashboard(req.params.sessionId);
+        const isFaculty = Boolean(req.auth?.roles?.includes('faculty'));
+        const dashboard = await attendanceService.getSessionDashboard(req.params.sessionId, {
+          includeDetails: isFaculty,
+        });
         return res.json(dashboard);
       } catch (err) {
         return next(err);
@@ -177,6 +181,77 @@ function createAttendanceRouter({ attendanceService }) {
           req.auth.userId,
           req.params.studentId,
           req.body || {}
+        );
+        return res.json(result);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  // POST /api/attendance/students/:studentId/reset-password (faculty resets password + audit log)
+  router.post(
+    '/students/:studentId/reset-password',
+    requireAuth,
+    requireRole('faculty'),
+    async (req, res, next) => {
+      try {
+        const result = await attendanceService.resetStudentPassword(
+          req.auth.userId,
+          req.params.studentId,
+          req.body || {}
+        );
+        return res.json(result);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  // GET /api/attendance/students (faculty-only student account directory)
+  router.get('/students', requireAuth, requireRole('faculty'), async (req, res, next) => {
+    try {
+      const result = await attendanceService.listStudentsForFaculty({
+        section: req.query.section,
+        search: req.query.search,
+        limit: req.query.limit,
+      });
+      return res.json(result);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // GET /api/attendance/enrollment-windows (faculty-only status + history)
+  router.get('/enrollment-windows', requireAuth, requireRole('faculty'), async (req, res, next) => {
+    try {
+      const result = await attendanceService.getEnrollmentWindowsStatus();
+      return res.json(result);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // POST /api/attendance/enrollment-windows (faculty-only: open 15-min window for ONE section)
+  router.post('/enrollment-windows', requireAuth, requireRole('faculty'), async (req, res, next) => {
+    try {
+      const result = await attendanceService.openEnrollmentWindow(req.auth.userId, req.body || {});
+      return res.status(201).json(result);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // POST /api/attendance/enrollment-windows/:windowId/close (faculty-only early close)
+  router.post(
+    '/enrollment-windows/:windowId/close',
+    requireAuth,
+    requireRole('faculty'),
+    async (req, res, next) => {
+      try {
+        const result = await attendanceService.closeEnrollmentWindow(
+          req.auth.userId,
+          req.params.windowId
         );
         return res.json(result);
       } catch (err) {

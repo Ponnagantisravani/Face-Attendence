@@ -4,21 +4,28 @@ import {
   overrideStudentMark,
   resetStudentDevice,
   resetStudentFace,
+  resetStudentPassword,
 } from '../api/client';
-import { RosterEntry } from '../types/attendance';
 
-type TabKey = 'mark' | 'device' | 'face';
+type TabKey = 'mark' | 'device' | 'face' | 'password';
+
+export interface ModalStudentTarget {
+  studentId: string;
+  rollNumber: string;
+  fullName: string;
+  statusLabel?: string;
+}
 
 interface Props {
-  sessionId: string;
-  student: RosterEntry | null;
+  sessionId?: string;
+  student: ModalStudentTarget | null;
   onClose: () => void;
   onUpdated: () => void;
 }
 
 export const CorrectionModal: React.FC<Props> = ({ sessionId, student, onClose, onUpdated }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const [tab, setTab] = useState<TabKey>('mark');
+  const [tab, setTab] = useState<TabKey>(sessionId ? 'mark' : 'device');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +36,7 @@ export const CorrectionModal: React.FC<Props> = ({ sessionId, student, onClose, 
     if (!dialog) return;
 
     if (student) {
-      setTab('mark');
+      setTab(sessionId ? 'mark' : 'device');
       setReason('');
       setError(null);
       setSuccessMsg(null);
@@ -39,10 +46,10 @@ export const CorrectionModal: React.FC<Props> = ({ sessionId, student, onClose, 
     } else if (dialog.open) {
       dialog.close();
     }
-  }, [student]);
+  }, [student, sessionId]);
 
   const handleMarkOverride = async (newStatus: 'PRESENT' | 'ABSENT') => {
-    if (!student) return;
+    if (!student || !sessionId) return;
     if (reason.trim().length < 3) {
       setError('Enter a reason (at least 3 characters) before saving.');
       return;
@@ -77,12 +84,8 @@ export const CorrectionModal: React.FC<Props> = ({ sessionId, student, onClose, 
     setError(null);
     setSuccessMsg(null);
     try {
-      const res = await resetStudentDevice(student.studentId, reason.trim());
-      setSuccessMsg(
-        res.newOneTimePin
-          ? `Device reset. New one-time PIN: ${res.newOneTimePin}`
-          : 'Device binding has been reset.'
-      );
+      await resetStudentDevice(student.studentId, reason.trim());
+      setSuccessMsg('Phone binding has been reset. Action logged in audit trail.');
       setReason('');
       onUpdated();
     } catch (err) {
@@ -104,7 +107,7 @@ export const CorrectionModal: React.FC<Props> = ({ sessionId, student, onClose, 
     setSuccessMsg(null);
     try {
       await resetStudentFace(student.studentId, reason.trim());
-      setSuccessMsg('Face enrollment reset. The student can enroll again on next login.');
+      setSuccessMsg('Face enrollment reset. Student can re-enroll during the next open enrollment window.');
       setReason('');
       onUpdated();
     } catch (err) {
@@ -112,6 +115,36 @@ export const CorrectionModal: React.FC<Props> = ({ sessionId, student, onClose, 
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleResetPassword = async () => {
+    if (!student) return;
+    if (reason.trim().length < 3) {
+      setError('Enter a reason (at least 3 characters) to reset password.');
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await resetStudentPassword(student.studentId, reason.trim());
+      setSuccessMsg(
+        'Password reset to first-time enrollment state. Student must sign in during an open enrollment window and set a new personal password.'
+      );
+      setReason('');
+      onUpdated();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not reset password.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selectTab = (next: TabKey) => {
+    setTab(next);
+    setError(null);
+    setSuccessMsg(null);
   };
 
   return (
@@ -132,7 +165,8 @@ export const CorrectionModal: React.FC<Props> = ({ sessionId, student, onClose, 
             <div>
               <h2 className="modal-title">{student.fullName}</h2>
               <div className="student-roll">
-                {student.rollNumber} • Current status: {student.displayStatus}
+                {student.rollNumber}
+                {student.statusLabel ? ` • ${student.statusLabel}` : ''}
               </div>
             </div>
             <button type="button" className="modal-close" aria-label="Close" onClick={onClose}>
@@ -140,45 +174,44 @@ export const CorrectionModal: React.FC<Props> = ({ sessionId, student, onClose, 
             </button>
           </div>
 
-          <div className="modal-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'mark'}
-              className={`modal-tab ${tab === 'mark' ? 'active' : ''}`}
-              onClick={() => {
-                setTab('mark');
-                setError(null);
-                setSuccessMsg(null);
-              }}
-            >
-              Correct mark
-            </button>
+          <div className="modal-tabs" role="tablist" style={{ flexWrap: 'wrap' }}>
+            {sessionId ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'mark'}
+                className={`modal-tab ${tab === 'mark' ? 'active' : ''}`}
+                onClick={() => selectTab('mark')}
+              >
+                Mark
+              </button>
+            ) : null}
             <button
               type="button"
               role="tab"
               aria-selected={tab === 'device'}
               className={`modal-tab ${tab === 'device' ? 'active' : ''}`}
-              onClick={() => {
-                setTab('device');
-                setError(null);
-                setSuccessMsg(null);
-              }}
+              onClick={() => selectTab('device')}
             >
-              Reset device
+              Device
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={tab === 'face'}
               className={`modal-tab ${tab === 'face' ? 'active' : ''}`}
-              onClick={() => {
-                setTab('face');
-                setError(null);
-                setSuccessMsg(null);
-              }}
+              onClick={() => selectTab('face')}
             >
-              Reset face
+              Face
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'password'}
+              className={`modal-tab ${tab === 'password' ? 'active' : ''}`}
+              onClick={() => selectTab('password')}
+            >
+              Password
             </button>
           </div>
 
@@ -194,7 +227,9 @@ export const CorrectionModal: React.FC<Props> = ({ sessionId, student, onClose, 
                   ? 'e.g. Present in front row, phone battery died'
                   : tab === 'device'
                   ? 'e.g. Student replaced lost phone'
-                  : 'e.g. Re-enroll in better lighting'
+                  : tab === 'face'
+                  ? 'e.g. Re-enroll in better lighting'
+                  : 'e.g. Student forgot personal password'
               }
               value={reason}
               onChange={e => setReason(e.target.value)}
@@ -210,7 +245,7 @@ export const CorrectionModal: React.FC<Props> = ({ sessionId, student, onClose, 
 
           {successMsg ? <div className="success-banner">{successMsg}</div> : null}
 
-          {tab === 'mark' ? (
+          {tab === 'mark' && sessionId ? (
             <div className="modal-actions">
               <button
                 type="button"
@@ -238,7 +273,7 @@ export const CorrectionModal: React.FC<Props> = ({ sessionId, student, onClose, 
             >
               {busy ? 'Resetting...' : 'Reset phone binding'}
             </button>
-          ) : (
+          ) : tab === 'face' ? (
             <button
               type="button"
               className="btn-danger"
@@ -246,6 +281,15 @@ export const CorrectionModal: React.FC<Props> = ({ sessionId, student, onClose, 
               onClick={handleResetFace}
             >
               {busy ? 'Resetting...' : 'Reset face enrollment'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-danger"
+              disabled={busy}
+              onClick={handleResetPassword}
+            >
+              {busy ? 'Resetting...' : 'Reset password to first-time state'}
             </button>
           )}
         </div>

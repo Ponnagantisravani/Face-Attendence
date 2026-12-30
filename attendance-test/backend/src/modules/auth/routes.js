@@ -29,6 +29,10 @@ function createAuthRouter({ userProvider, attendanceRepository, loginRateLimiter
     return attendanceRepository.hasFaceEmbedding(user.id);
   }
 
+  function getCommonPassword() {
+    return String(config.commonFirstLoginPassword || env.commonFirstLoginPassword || '123456');
+  }
+
   // POST /api/auth/login
   router.post('/login', async (req, res, next) => {
     try {
@@ -37,6 +41,7 @@ function createAuthRouter({ userProvider, attendanceRepository, loginRateLimiter
       const suppliedPin = pin !== undefined && pin !== null ? String(pin).trim() : '';
       const suppliedPassword = password !== undefined && password !== null ? String(password) : '';
       const deviceId = String(req.headers['x-device-id'] || bodyDeviceId || '').trim();
+      const commonPassword = getCommonPassword();
 
       if (!loginId) {
         return res.status(400).json({ error: 'rollNumber (or identifier/email) is required.' });
@@ -70,7 +75,17 @@ function createAuthRouter({ userProvider, attendanceRepository, loginRateLimiter
       const userRoles = resolveUserRoles(user);
       const hasFaculty = userRoles.includes('faculty');
       const hasMobileRole = userRoles.includes('student') || userRoles.includes('coordinator');
+      const candidateSecretInput = suppliedPassword || suppliedPin;
       let boundDeviceId = user.bound_device_id || null;
+
+      // Hard block: Faculty accounts MUST NEVER use the common first-time password
+      if (hasFaculty && candidateSecretInput && candidateSecretInput === commonPassword) {
+        limiter.recordFailure(rateKey);
+        return res.status(403).json({
+          error: 'Faculty accounts cannot use the common first-time password. Use your faculty password.',
+          code: 'FACULTY_COMMON_PASSWORD_FORBIDDEN',
+        });
+      }
 
       // Case A: One-time PIN student/coordinator account (password_hash is null)
       if (!user.password_hash) {
@@ -104,8 +119,13 @@ function createAuthRouter({ userProvider, attendanceRepository, loginRateLimiter
           });
         }
       } else {
-        // Case B: Password-based account (faculty, legacy coordinator, or multi-role account)
-        const candidateSecret = suppliedPassword || suppliedPin;
+        // Case B: Password-based account (faculty, common-first-time student/coordinator, or multi-role)
+        const candidateSecret = candidateSecretInput;
+        const requiresWindowForFirstLogin =
+          !hasFaculty &&
+          Boolean(user.must_change_password) &&
+          user.section !== 'DEMO' &&
+          typeof attendanceRepository.getOpenEnrollmentWindowForSection === 'function';
 
         if (!deviceId && hasFaculty) {
           // Faculty Web login (no deviceId required)
@@ -124,6 +144,16 @@ function createAuthRouter({ userProvider, attendanceRepository, loginRateLimiter
               error: 'deviceId (body.deviceId or x-device-id header) is required for student and coordinator logins.',
               code: 'DEVICE_ID_REQUIRED',
             });
+          }
+
+          if (requiresWindowForFirstLogin) {
+            const openWin = await attendanceRepository.getOpenEnrollmentWindowForSection(user.section);
+            if (!openWin) {
+              return res.status(403).json({
+                error: `Enrollment window is closed for Section ${user.section}. Ask faculty to open the 15-minute enrollment window to sign in for the first time.`,
+                code: 'ENROLLMENT_WINDOW_CLOSED',
+              });
+            }
           }
 
           if (!boundDeviceId) {
@@ -186,7 +216,56 @@ function createAuthRouter({ userProvider, attendanceRepository, loginRateLimiter
           consentGiven: Boolean(user.consent_given_at),
           faceEnrolled,
           deviceBound: Boolean(boundDeviceId),
+          mustChangePassword: Boolean(user.must_change_password) && !hasFaculty,
         },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // POST /api/auth/set-password (mandatory personal password after face enrollment)
+  router.post('/set-password', requireAuth, async (req, res, next) => {
+    try {
+      const { newPassword } = req.body || {};
+      const cleaned = typeof newPassword === 'string' ? newPassword.trim() : '';
+      const commonPassword = getCommonPassword();
+
+      if (cleaned.length < 6) {
+        return res.status(400).json({
+          error: 'Password must be at least 6 characters long.',
+          code: 'INVALID_PASSWORD',
+        });
+      }
+      if (cleaned === commonPassword) {
+        return res.status(400).json({
+          error: 'Choose your own password — it cannot be the common first-time password.',
+          code: 'PASSWORD_SAME_AS_COMMON',
+        });
+      }
+
+      const user = await userProvider.findById(req.auth.userId);
+      if (!user) {
+        return res.status(404).json({ error: 'User not found.' });
+      }
+
+      const userRoles = resolveUserRoles(user);
+      const hasFaculty = userRoles.includes('faculty');
+      const faceEnrolled = await checkFaceEnrolledForUser(user);
+
+      if (!hasFaculty && !faceEnrolled) {
+        return res.status(403).json({
+          error: 'Complete face enrollment before setting your personal password.',
+          code: 'FACE_ENROLLMENT_REQUIRED',
+        });
+      }
+
+      const passwordHash = await bcrypt.hash(cleaned, 10);
+      await userProvider.updateUserPassword(user.id, passwordHash);
+
+      return res.json({
+        passwordUpdated: true,
+        mustChangePassword: false,
       });
     } catch (err) {
       return next(err);
@@ -204,6 +283,8 @@ function createAuthRouter({ userProvider, attendanceRepository, loginRateLimiter
         return res.status(403).json({ error: 'Demo accounts are disabled outside development mode.', code: 'DEMO_DISABLED' });
       }
 
+      const userRoles = resolveUserRoles(user);
+      const hasFaculty = userRoles.includes('faculty');
       const faceEnrolled = await checkFaceEnrolledForUser(user);
       return res.json({
         user: {
@@ -213,10 +294,11 @@ function createAuthRouter({ userProvider, attendanceRepository, loginRateLimiter
           fullName: user.full_name,
           section: user.section || null,
           role: user.role,
-          roles: resolveUserRoles(user),
+          roles: userRoles,
           consentGiven: Boolean(user.consent_given_at),
           faceEnrolled,
           deviceBound: Boolean(user.bound_device_id),
+          mustChangePassword: Boolean(user.must_change_password) && !hasFaculty,
         },
       });
     } catch (err) {

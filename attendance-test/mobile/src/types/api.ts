@@ -11,6 +11,7 @@ export interface UserProfile {
   consentGiven: boolean;
   faceEnrolled: boolean;
   deviceBound: boolean;
+  mustChangePassword?: boolean;
 }
 
 export interface Subject {
@@ -88,7 +89,7 @@ export interface SessionDashboardSummary {
     reviewCount: number;
     failedAttemptsCount: number;
   };
-  roster: CoordinatorRosterItem[];
+  roster?: CoordinatorRosterItem[];
 }
 
 export interface StudentSubjectStat {

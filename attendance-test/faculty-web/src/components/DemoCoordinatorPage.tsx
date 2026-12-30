@@ -175,7 +175,7 @@ export const DemoCoordinatorPage: React.FC = () => {
         faceMismatch: dash.summary.faceMismatchCount,
         notConnected: dash.summary.notConnectedCount,
       });
-      setRoster(dash.roster);
+      setRoster(dash.roster || []);
     } catch {
       // ignore transient error
     }

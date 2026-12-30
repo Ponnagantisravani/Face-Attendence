@@ -30,8 +30,6 @@ import { useAuth } from '../context/AuthContext';
 import { theme } from '../theme/tokens';
 import {
   ActiveSession,
-  CoordinatorRosterItem,
-  DisplayStatus,
   RoomCodeSlot,
   Subject,
 } from '../types/api';
@@ -47,20 +45,6 @@ function formatCountdown(ms: number): string {
   const mins = Math.floor(totalSeconds / 60);
   const secs = totalSeconds % 60;
   return `${mins}:${String(secs).padStart(2, '0')}`;
-}
-
-function getStatusColors(status: DisplayStatus): { bg: string; text: string } {
-  switch (status) {
-    case 'Present':
-      return { bg: theme.colors.successSoft, text: theme.colors.success };
-    case 'Camera not opened':
-      return { bg: theme.colors.warningSoft, text: theme.colors.warning };
-    case 'Face mismatch':
-    case 'Absent':
-      return { bg: theme.colors.dangerSoft, text: theme.colors.danger };
-    default:
-      return { bg: theme.colors.neutralPillBg, text: theme.colors.neutralPillText };
-  }
 }
 
 export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) => {
@@ -84,7 +68,6 @@ export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) =>
     faceMismatch: 0,
     notConnected: 0,
   });
-  const [roster, setRoster] = useState<CoordinatorRosterItem[]>([]);
   const [nowMs, setNowMs] = useState(Date.now());
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -140,7 +123,7 @@ export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) =>
     return () => clearInterval(timer);
   }, [activeSession]);
 
-  // Poll live counts & names ONLY (NO photos, NO override controls)
+  // Poll live counts ONLY (server enforces no roster/photos/overrides for coordinators)
   useEffect(() => {
     if (!activeSession) return;
 
@@ -157,7 +140,6 @@ export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) =>
             faceMismatch: dash.summary.faceMismatchCount,
             notConnected: dash.summary.notConnectedCount,
           });
-          setRoster(dash.roster || []);
         }
       } catch {
         // Keep last known counts if temporarily offline
@@ -351,7 +333,6 @@ export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) =>
         faceMismatch: 0,
         notConnected: 0,
       });
-      setRoster([]);
       setNowMs(Date.now());
       setActiveSession(session);
     } catch (err) {
@@ -359,6 +340,8 @@ export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) =>
         setErrorMessage(
           `Section ${selectedSection} already has an open session. Wait for it to finish or end it first.`
         );
+      } else if (err instanceof ApiError && err.code === 'PASSWORD_CHANGE_REQUIRED') {
+        setErrorMessage('Set your personal password before starting an attendance session.');
       } else if (err instanceof ApiError && err.code === 'NETWORK_ERROR') {
         setErrorMessage('Could not reach the server. Check your Wi-Fi connection and try again.');
       } else {
@@ -392,7 +375,6 @@ export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) =>
   const handleResetToForm = () => {
     stopAdvertising();
     setActiveSession(null);
-    setRoster([]);
     setBleStatus('idle');
     setBleMessage(null);
     setErrorMessage(null);
@@ -676,37 +658,11 @@ export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) =>
 
             <View style={styles.card}>
               <Text style={styles.cardTitle}>
-                Students ({counts.total || roster.length})
+                Live counts only ({counts.total} in section)
               </Text>
               <Text style={styles.cardDesc}>
-                Live counts and names only. No photos are stored; only faculty can correct marks.
+                Coordinators can start/end sessions, view live counts, and mark their own attendance. Student rosters and corrections are available only to faculty.
               </Text>
-
-              {roster.length === 0 ? (
-                <Text style={styles.stateText}>Loading section roster...</Text>
-              ) : (
-                <View style={styles.rosterList}>
-                  {roster.map(item => {
-                    const colors = getStatusColors(item.displayStatus);
-                    return (
-                      <View key={item.studentId} style={styles.rosterRow}>
-                        <View style={styles.flex}>
-                          <Text style={styles.rosterName}>{item.fullName}</Text>
-                          <Text style={styles.rosterRoll}>{item.rollNumber}</Text>
-                        </View>
-                        <Text
-                          style={[
-                            styles.statusPill,
-                            { backgroundColor: colors.bg, color: colors.text },
-                          ]}
-                        >
-                          {item.displayStatus}
-                        </Text>
-                      </View>
-                    );
-                  })}
-                </View>
-              )}
             </View>
 
             {isOpen ? (

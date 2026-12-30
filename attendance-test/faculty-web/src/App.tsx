@@ -10,6 +10,7 @@ import {
 import { LoginPage } from './components/LoginPage';
 import { PastSessionsView } from './components/PastSessionsView';
 import { SessionRosterView } from './components/SessionRosterView';
+import { EnrollmentWindowView } from './components/EnrollmentWindowView';
 import {
   PortalUser,
   SessionDashboardResponse,
@@ -30,7 +31,7 @@ const LazyDemoStudent = import.meta.env.DEV
     )
   : null;
 
-type NavTab = 'live' | 'past';
+type NavTab = 'live' | 'past' | 'enrollment';
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -222,6 +223,13 @@ function FacultyPortalApp() {
               >
                 Past
               </button>
+              <button
+                type="button"
+                className={`desktop-nav-btn ${tab === 'enrollment' ? 'active' : ''}`}
+                onClick={() => setTab('enrollment')}
+              >
+                Enrollment
+              </button>
             </nav>
 
             <div className="header-actions">
@@ -239,6 +247,8 @@ function FacultyPortalApp() {
               <h1 className="hero-title">
                 {tab === 'live'
                   ? 'Live session'
+                  : tab === 'enrollment'
+                  ? 'Enrollment & Accounts'
                   : selectedPastId && dashboard
                   ? `Section ${dashboard.session.section} • ${dashboard.session.subjectCode}`
                   : 'Past sessions'}
@@ -263,6 +273,10 @@ function FacultyPortalApp() {
                       No live session
                     </span>
                   )
+                ) : tab === 'enrollment' ? (
+                  <span className="hero-subject">
+                    Open 15-minute enrollment windows and manage student resets
+                  </span>
                 ) : (
                   <span className="hero-subject">Real records from completed sessions</span>
                 )}
@@ -331,6 +345,8 @@ function FacultyPortalApp() {
               </div>
             </>
           )
+        ) : tab === 'enrollment' ? (
+          <EnrollmentWindowView />
         ) : (
           <PastSessionsView
             sessions={pastSessions}
@@ -366,6 +382,13 @@ function FacultyPortalApp() {
           onClick={() => setTab('past')}
         >
           Past
+        </button>
+        <button
+          type="button"
+          className={`bottom-nav-btn ${tab === 'enrollment' ? 'active' : ''}`}
+          onClick={() => setTab('enrollment')}
+        >
+          Enrollment
         </button>
       </nav>
     </div>

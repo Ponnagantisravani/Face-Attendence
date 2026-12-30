@@ -306,7 +306,16 @@ export const SessionRosterView: React.FC<Props> = ({
 
       <CorrectionModal
         sessionId={dashboard.session.id}
-        student={editingStudent}
+        student={
+          editingStudent
+            ? {
+                studentId: editingStudent.studentId,
+                rollNumber: editingStudent.rollNumber,
+                fullName: editingStudent.fullName,
+                statusLabel: `Current status: ${editingStudent.displayStatus}`,
+              }
+            : null
+        }
         onClose={() => setEditingStudent(null)}
         onUpdated={onRefreshDashboard}
       />

@@ -15,13 +15,21 @@ function parseFloatOr(value, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+const DEFAULT_RENDER_ORIGIN = 'https://face-attendence-a1y2.onrender.com';
+const configuredOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http://localhost:3000')
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean);
+const corsOriginSet = new Set(configuredOrigins);
+corsOriginSet.add(DEFAULT_RENDER_ORIGIN);
+if (process.env.RENDER_EXTERNAL_URL) {
+  corsOriginSet.add(process.env.RENDER_EXTERNAL_URL.trim().replace(/\/+$/, ''));
+}
+
 const env = {
   port: parseIntOr(process.env.PORT, 4000),
   nodeEnv: process.env.NODE_ENV || 'development',
-  corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:5173,http://localhost:3000')
-    .split(',')
-    .map(s => s.trim())
-    .filter(Boolean),
+  corsOrigins: Array.from(corsOriginSet),
 
   databaseUrl: process.env.DATABASE_URL || '',
   databaseSsl: parseBool(process.env.DATABASE_SSL, true),
@@ -29,6 +37,9 @@ const env = {
 
   jwtSecret: process.env.JWT_SECRET || '',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '12h',
+
+  commonFirstLoginPassword: process.env.COMMON_FIRST_LOGIN_PASSWORD || '123456',
+  enrollmentWindowMinutes: parseIntOr(process.env.ENROLLMENT_WINDOW_MINUTES, 15),
 
   embeddingEncryptionKey: process.env.EMBEDDING_ENCRYPTION_KEY || '',
   embeddingDim: parseIntOr(process.env.EMBEDDING_DIM, 192),

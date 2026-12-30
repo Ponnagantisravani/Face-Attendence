@@ -358,6 +358,95 @@ class AttendanceRepository {
       };
     });
   }
+
+  async closeExpiredEnrollmentWindows() {
+    await this.db.query(
+      `UPDATE enrollment_windows
+       SET status = 'CLOSED',
+           closed_at = COALESCE(closed_at, expires_at)
+       WHERE status = 'OPEN' AND expires_at <= NOW()`
+    );
+  }
+
+  async getOpenEnrollmentWindow() {
+    await this.closeExpiredEnrollmentWindows();
+    const { rows } = await this.db.query(
+      `SELECT * FROM enrollment_windows
+       WHERE status = 'OPEN' AND expires_at > NOW()
+       ORDER BY opened_at DESC
+       LIMIT 1`
+    );
+    return rows[0] || null;
+  }
+
+  async getOpenEnrollmentWindowForSection(section) {
+    await this.closeExpiredEnrollmentWindows();
+    const { rows } = await this.db.query(
+      `SELECT * FROM enrollment_windows
+       WHERE section = $1 AND status = 'OPEN' AND expires_at > NOW()
+       ORDER BY opened_at DESC
+       LIMIT 1`,
+      [String(section)]
+    );
+    return rows[0] || null;
+  }
+
+  async openEnrollmentWindow({ section, facultyId, durationMinutes = 15 }) {
+    return this.db.withTransaction(async client => {
+      await client.query(
+        `UPDATE enrollment_windows
+         SET status = 'CLOSED',
+             closed_at = COALESCE(closed_at, expires_at)
+         WHERE status = 'OPEN' AND expires_at <= NOW()`
+      );
+
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + durationMinutes * 60 * 1000);
+
+      try {
+        const { rows } = await client.query(
+          `INSERT INTO enrollment_windows (section, opened_by, duration_minutes, status, opened_at, expires_at)
+           VALUES ($1, $2, $3, 'OPEN', $4, $5)
+           RETURNING *`,
+          [String(section), facultyId, durationMinutes, now, expiresAt]
+        );
+        return rows[0];
+      } catch (err) {
+        if (err && err.code === '23505' && String(err.constraint || '').includes('uq_single_open_enrollment_window')) {
+          const conflictErr = new Error('Another enrollment window is currently open. Close it before opening a new section.');
+          conflictErr.status = 409;
+          conflictErr.code = 'ENROLLMENT_WINDOW_ACTIVE';
+          throw conflictErr;
+        }
+        throw err;
+      }
+    });
+  }
+
+  async closeEnrollmentWindowById(windowId, facultyId) {
+    const { rows } = await this.db.query(
+      `UPDATE enrollment_windows
+       SET status = 'CLOSED',
+           closed_by = COALESCE(closed_by, $2),
+           closed_at = COALESCE(closed_at, NOW())
+       WHERE id = $1
+       RETURNING *`,
+      [windowId, facultyId]
+    );
+    return rows[0] || null;
+  }
+
+  async listRecentEnrollmentWindows(limit = 15) {
+    await this.closeExpiredEnrollmentWindows();
+    const safeLimit = Math.min(Math.max(Number(limit) || 15, 1), 50);
+    const { rows } = await this.db.query(
+      `SELECT * FROM enrollment_windows
+       ORDER BY opened_at DESC
+       LIMIT $1`,
+      [safeLimit]
+    );
+    return rows;
+  }
 }
 
 module.exports = { AttendanceRepository };

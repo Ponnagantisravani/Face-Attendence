@@ -11,6 +11,7 @@ export interface PortalUser {
   consentGiven?: boolean;
   faceEnrolled?: boolean;
   deviceBound?: boolean;
+  mustChangePassword?: boolean;
 }
 
 export function userHasRole(user: PortalUser | null | undefined, role: UserRole): boolean {
@@ -129,4 +130,28 @@ export interface StudentStatsResponse {
   overallPercentage: number | null;
   subjectsBelow75: number;
   subjects: StudentSubjectStat[];
+}
+
+export interface EnrollmentWindowItem {
+  id: string;
+  section: string;
+  status: 'OPEN' | 'CLOSED';
+  durationMinutes: number;
+  openedBy: string;
+  closedBy: string | null;
+  openedAt: string;
+  expiresAt: string;
+  closedAt: string | null;
+}
+
+export interface FacultyStudentItem {
+  id: string;
+  rollNumber: string;
+  fullName: string;
+  section: string | null;
+  role: UserRole;
+  roles: UserRole[];
+  deviceBound: boolean;
+  faceEnrolled: boolean;
+  mustChangePassword: boolean;
 }

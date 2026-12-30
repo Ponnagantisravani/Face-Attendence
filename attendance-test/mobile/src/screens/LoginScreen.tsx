@@ -34,11 +34,17 @@ export const LoginScreen: React.FC = () => {
   const formatLoginError = (err: unknown): string => {
     if (err instanceof ApiError) {
       switch (err.code) {
+        case 'ENROLLMENT_WINDOW_CLOSED':
+          return err.message || 'The 15-minute enrollment window for your section is closed. Ask faculty to open it.';
+        case 'FACULTY_COMMON_PASSWORD_FORBIDDEN':
+          return 'Faculty accounts cannot use the common first-time password. Please use your faculty password.';
+        case 'PASSWORD_CHANGE_REQUIRED':
+          return 'Please set your personal password after face enrollment before continuing.';
         case 'PIN_REQUIRED':
           setPinRequiredHint(true);
-          return 'Please enter your 6-digit PIN. You only need it the first time you sign in on this phone.';
+          return 'Enter the first-time password (during an open enrollment window) to sign in on this phone.';
         case 'INVALID_PIN':
-          return 'That PIN does not match. Please double-check and try again.';
+          return 'That password does not match. Please double-check and try again.';
         case 'DEVICE_MISMATCH':
           return 'This account is already linked to another phone. Please ask faculty to reset your device.';
         case 'RATE_LIMITED':
@@ -120,22 +126,22 @@ export const LoginScreen: React.FC = () => {
 
               <View style={styles.fieldGroup}>
                 <View style={styles.labelRow}>
-                  <Text style={styles.label}>PIN</Text>
-                  <Text style={styles.labelTag}>first time only</Text>
+                  <Text style={styles.label}>Password</Text>
+                  <Text style={styles.labelTag}>required on first login</Text>
                 </View>
                 <TextInput
                   style={[styles.input, pinRequiredHint && styles.inputHighlight]}
                   value={pin}
                   onChangeText={setPin}
-                  placeholder="6-digit PIN"
+                  placeholder="Enter your password"
                   placeholderTextColor={theme.colors.textMuted}
-                  keyboardType="number-pad"
-                  maxLength={6}
                   secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   editable={!submitting}
                 />
                 <Text style={styles.helperText}>
-                  Enter your 6-digit PIN only the first time you sign in on this phone.
+                  First login requires an open 15-minute enrollment window for your section. After face enrollment you must set your own password.
                 </Text>
               </View>
 

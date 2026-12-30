@@ -1,4 +1,6 @@
 import {
+  EnrollmentWindowItem,
+  FacultyStudentItem,
   PortalUser,
   SessionDashboardResponse,
   SessionSummaryItem,
@@ -7,7 +9,10 @@ import {
   userHasRole,
 } from '../types/attendance';
 
-const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/+$/, '');
+const API_BASE = (
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? 'http://localhost:4000' : window.location.origin)
+).replace(/\/+$/, '');
 
 // Stored in sessionStorage so 3 browser tabs (Coordinator, Student, Faculty) stay isolated!
 const TAB_TOKEN_KEY = 'attendance_tab_token';
@@ -347,6 +352,53 @@ export async function resetStudentFace(
     method: 'POST',
     body: { reason },
   });
+}
+
+export async function resetStudentPassword(
+  studentId: string,
+  reason: string
+): Promise<{ studentId: string; rollNumber: string; passwordReset: boolean; mustChangePassword: boolean }> {
+  return request(`/api/attendance/students/${studentId}/reset-password`, {
+    method: 'POST',
+    body: { reason },
+  });
+}
+
+export async function getEnrollmentWindows(): Promise<{
+  activeWindow: EnrollmentWindowItem | null;
+  windows: EnrollmentWindowItem[];
+}> {
+  return request('/api/attendance/enrollment-windows');
+}
+
+export async function openEnrollmentWindow(
+  section: string
+): Promise<{ window: EnrollmentWindowItem }> {
+  return request('/api/attendance/enrollment-windows', {
+    method: 'POST',
+    body: { section },
+  });
+}
+
+export async function closeEnrollmentWindow(
+  windowId: string
+): Promise<{ window: EnrollmentWindowItem }> {
+  return request(`/api/attendance/enrollment-windows/${windowId}/close`, {
+    method: 'POST',
+  });
+}
+
+export async function listFacultyStudents(params?: {
+  section?: string;
+  search?: string;
+  limit?: number;
+}): Promise<{ students: FacultyStudentItem[] }> {
+  const qs = new URLSearchParams();
+  if (params?.section) qs.set('section', params.section);
+  if (params?.search) qs.set('search', params.search);
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const suffix = qs.toString();
+  return request(`/api/attendance/students${suffix ? `?${suffix}` : ''}`);
 }
 
 export function getApiBaseDisplay(): string {

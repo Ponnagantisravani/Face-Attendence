@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -24,7 +26,19 @@ function createApp({ userProvider, attendanceRepository, attendanceService, conf
       config: resolvedConfig,
     });
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:'],
+          connectSrc: ["'self'", ...resolvedConfig.corsOrigins.filter(o => o !== '*')],
+        },
+      },
+    })
+  );
   app.use(
     cors({
       origin(origin, callback) {
@@ -80,6 +94,16 @@ function createApp({ userProvider, attendanceRepository, attendanceService, conf
         attendanceService: resolvedAttendanceService,
       })
     );
+  }
+
+  // Serve production Faculty Website from backend/public when built
+  const publicDir = path.resolve(__dirname, '../public');
+  const indexHtmlPath = path.join(publicDir, 'index.html');
+  if (fs.existsSync(indexHtmlPath)) {
+    app.use(express.static(publicDir));
+    app.get(/^(?!\/api(?:\/|$)|\/health(?:\/|$)).*/, (req, res) => {
+      res.sendFile(indexHtmlPath);
+    });
   }
 
   app.use((req, res) => {
