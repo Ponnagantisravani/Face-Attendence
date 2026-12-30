@@ -4,7 +4,7 @@ const DEVICE_ID_KEY = '@attendance_test/device_id';
 const API_URL_KEY = '@attendance_test/api_url';
 const AUTH_TOKEN_KEY = '@attendance_test/auth_token';
 
-const DEFAULT_API_URL = (process.env.EXPO_PUBLIC_API_URL || 'http://10.100.13.124:4000').replace(/\/+$/, '');
+const DEFAULT_API_URL = (process.env.EXPO_PUBLIC_API_URL || 'https://face-attendence-a1y2.onrender.com').replace(/\/+$/, '');
 
 function generateUuidV4(): string {
   // RFC 4122 v4 UUID using JS randomness (sufficient for persistent per-install device ID)

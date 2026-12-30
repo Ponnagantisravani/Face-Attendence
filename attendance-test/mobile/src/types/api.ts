@@ -109,3 +109,19 @@ export interface StudentAttendanceStats {
   subjectsBelow75: number;
   subjects: StudentSubjectStat[];
 }
+
+export type LivenessChallenge = 'BLINK' | 'TURN_LEFT' | 'TURN_RIGHT';
+
+export interface EnrollFaceResponse {
+  enrolled: boolean;
+  enrolledAt: string;
+  modelVersion: string;
+  demo?: boolean;
+}
+
+export interface MarkAttendanceResponse {
+  status: 'PRESENT';
+  similarityScore: number;
+  markedAt: string;
+  sessionId: string;
+}

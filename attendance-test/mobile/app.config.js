@@ -7,11 +7,19 @@ export default {
     scheme: 'attendancetest',
     userInterfaceStyle: 'light',
     newArchEnabled: false,
-    plugins: ['./plugins/withLocalCleartextTestConfig'],
+    plugins: [
+      './plugins/withLocalCleartextTestConfig',
+      './plugins/withBleAttendanceModule',
+      './plugins/withFaceRecognitionModule',
+      'expo-notifications',
+      'expo-asset',
+    ],
     android: {
       package: 'com.attendancetest.app',
+      googleServicesFile: './google-services.json',
       permissions: [
         'android.permission.INTERNET',
+        'android.permission.CAMERA',
         'android.permission.BLUETOOTH',
         'android.permission.BLUETOOTH_ADMIN',
         'android.permission.BLUETOOTH_SCAN',
@@ -22,7 +30,7 @@ export default {
       ],
     },
     extra: {
-      apiUrl: process.env.EXPO_PUBLIC_API_URL || 'http://10.100.13.124:4000',
+      apiUrl: process.env.EXPO_PUBLIC_API_URL || 'https://face-attendence-a1y2.onrender.com',
     },
   },
 };

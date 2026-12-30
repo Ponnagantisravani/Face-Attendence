@@ -9,9 +9,11 @@ import { theme } from './src/theme/tokens';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { CoordinatorScreen } from './src/screens/CoordinatorScreen';
 import { StudentHomeScreen } from './src/screens/StudentHomeScreen';
+import { FaceEnrollmentScreen } from './src/screens/FaceEnrollmentScreen';
 
 type RootStackParamList = {
   Login: undefined;
+  FaceEnroll: undefined;
   Coordinator: undefined;
   StudentHome: undefined;
 };
@@ -32,17 +34,32 @@ function AppNavigator() {
 
   const isCoordinator =
     Boolean(user) && (user!.role === 'coordinator' || Boolean(user!.roles?.includes('coordinator')));
+  const needsFaceEnrollment = Boolean(user) && !user!.faceEnrolled;
 
   return (
     <NavigationContainer>
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         {!user ? (
           <Stack.Screen name="Login" component={LoginScreen} />
+        ) : !isCoordinator && needsFaceEnrollment ? (
+          <Stack.Screen name="FaceEnroll">
+            {() => <FaceEnrollmentScreen />}
+          </Stack.Screen>
         ) : isCoordinator && !coordinatorInStudentMode ? (
           <Stack.Screen name="Coordinator">
             {() => (
               <CoordinatorScreen
                 onSwitchToStudentView={() => setCoordinatorInStudentMode(true)}
+              />
+            )}
+          </Stack.Screen>
+        ) : needsFaceEnrollment ? (
+          <Stack.Screen name="FaceEnroll">
+            {() => (
+              <FaceEnrollmentScreen
+                onBackToCoordinator={
+                  isCoordinator ? () => setCoordinatorInStudentMode(false) : undefined
+                }
               />
             )}
           </Stack.Screen>

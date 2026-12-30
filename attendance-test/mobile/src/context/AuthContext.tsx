@@ -9,6 +9,7 @@ import {
   setAuthToken,
 } from '../api/storage';
 import { UserProfile } from '../types/api';
+import { registerForAttendancePushBestEffort } from '../notifications/pushRegistration';
 
 interface AuthContextValue {
   user: UserProfile | null;
@@ -27,7 +28,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [deviceId, setDeviceId] = useState('');
-  const [apiBaseUrl, setApiBaseUrlState] = useState('http://127.0.0.1:4000');
+  const [apiBaseUrl, setApiBaseUrlState] = useState('https://face-attendence-a1y2.onrender.com');
 
   useEffect(() => {
     let active = true;
@@ -64,6 +65,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    registerForAttendancePushBestEffort().catch(() => {});
+  }, [user]);
 
   const updateApiBaseUrl = useCallback(async (url: string) => {
     const saved = await setApiBaseUrl(url);

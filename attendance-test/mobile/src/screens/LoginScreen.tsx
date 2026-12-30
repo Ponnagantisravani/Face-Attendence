@@ -183,7 +183,7 @@ export const LoginScreen: React.FC = () => {
                   style={styles.settingsInput}
                   value={urlDraft}
                   onChangeText={setUrlDraft}
-                  placeholder="http://10.100.13.124:4000"
+                  placeholder="https://face-attendence-a1y2.onrender.com"
                   placeholderTextColor={theme.colors.textMuted}
                   autoCapitalize="none"
                   autoCorrect={false}

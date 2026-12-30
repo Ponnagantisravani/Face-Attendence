@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -18,6 +19,13 @@ import {
   apiGetSubjects,
   apiStartSession,
 } from '../api/client';
+import {
+  getBluetoothState,
+  requestCoordinatorBlePermissions,
+  startAdvertising,
+  stopAdvertising,
+  subscribeBleState,
+} from '../ble/bleAttendance';
 import { useAuth } from '../context/AuthContext';
 import { theme } from '../theme/tokens';
 import {
@@ -81,6 +89,13 @@ export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) =>
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+
+  const [bleStatus, setBleStatus] = useState<
+    'idle' | 'broadcasting' | 'bt_off' | 'permission_denied' | 'unsupported' | 'error'
+  >('idle');
+  const [bleBlocked, setBleBlocked] = useState(false);
+  const [bleMessage, setBleMessage] = useState<string | null>(null);
+  const [bleRetryTick, setBleRetryTick] = useState(0);
 
   const loadSubjects = useCallback(async () => {
     setLoadingSubjects(true);
@@ -195,6 +210,118 @@ export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) =>
     };
   }, [activeSession, nowMs]);
 
+  const activeSessionId = activeSession?.id ?? null;
+  const activeSessionSection = activeSession?.section ?? null;
+  const activeSessionOpen = activeSession?.status === 'ACTIVE';
+  const activeSlotUuid = currentSlotInfo.slot?.uuid ?? null;
+  const activeSlotNumber = currentSlotInfo.slotNumber;
+
+  // Listen for Bluetooth ON/OFF toggles so advertising auto-recovers or warns immediately
+  useEffect(() => {
+    return subscribeBleState(event => {
+      if (event.state === 'POWERED_OFF') {
+        setBleStatus('bt_off');
+        setBleMessage('Bluetooth is turned off. Turn on Bluetooth so nearby students can detect this session.');
+      } else if (event.state === 'POWERED_ON') {
+        setBleRetryTick(t => t + 1);
+      }
+    });
+  }, []);
+
+  // Automatically advertise the current 30-second rotating UUID while session is ACTIVE
+  useEffect(() => {
+    if (!activeSessionOpen || !activeSessionId || !activeSessionSection || !activeSlotUuid) {
+      stopAdvertising();
+      if (!activeSessionOpen) {
+        setBleStatus('idle');
+        setBleMessage(null);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    async function syncAdvertise() {
+      const perm = await requestCoordinatorBlePermissions();
+      if (cancelled) return;
+      if (!perm.granted) {
+        setBleStatus('permission_denied');
+        setBleBlocked(perm.blocked);
+        setBleMessage('Allow Bluetooth advertising permission so students can detect this room code automatically.');
+        return;
+      }
+      setBleBlocked(false);
+
+      const bt = await getBluetoothState();
+      if (cancelled) return;
+      if (bt.state === 'UNSUPPORTED' || !bt.canAdvertise) {
+        setBleStatus('unsupported');
+        setBleMessage(
+          bt.state === 'POWERED_OFF'
+            ? 'Bluetooth is turned off. Turn on Bluetooth to broadcast the attendance code.'
+            : 'This phone does not support Bluetooth LE advertising.'
+        );
+        if (bt.state === 'POWERED_OFF') {
+          setBleStatus('bt_off');
+        }
+        return;
+      }
+      if (bt.state !== 'POWERED_ON') {
+        setBleStatus('bt_off');
+        setBleMessage('Bluetooth is turned off. Turn on Bluetooth to broadcast the attendance code.');
+        return;
+      }
+
+      try {
+        await startAdvertising({
+          serviceUuid: activeSlotUuid!,
+          section: activeSessionSection!,
+          slotNumber: activeSlotNumber,
+          sessionId: activeSessionId!,
+        });
+        if (!cancelled) {
+          setBleStatus('broadcasting');
+          setBleMessage(`Broadcasting Code ${activeSlotNumber} of ${currentSlotInfo.totalSlots} via Bluetooth`);
+        }
+      } catch (err: unknown) {
+        if (cancelled) return;
+        const code = (err as { code?: string })?.code;
+        if (code === 'BLUETOOTH_OFF') {
+          setBleStatus('bt_off');
+          setBleMessage('Bluetooth is turned off. Turn on Bluetooth to broadcast the attendance code.');
+        } else if (code === 'PERMISSION_DENIED') {
+          setBleStatus('permission_denied');
+          setBleMessage('Allow Bluetooth advertising permission to broadcast this session.');
+        } else if (code === 'ADVERTISING_UNSUPPORTED') {
+          setBleStatus('unsupported');
+          setBleMessage('This phone does not support Bluetooth LE advertising.');
+        } else {
+          setBleStatus('error');
+          setBleMessage(err instanceof Error ? err.message : 'Could not start Bluetooth broadcast.');
+        }
+      }
+    }
+
+    syncAdvertise();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeSessionOpen,
+    activeSessionId,
+    activeSessionSection,
+    activeSlotUuid,
+    activeSlotNumber,
+    currentSlotInfo.totalSlots,
+    bleRetryTick,
+  ]);
+
+  // Always stop advertising on unmount
+  useEffect(() => {
+    return () => {
+      stopAdvertising();
+    };
+  }, []);
+
   const handleSelectSubject = (subj: Subject) => {
     setSelectedSubjectId(subj.id);
     setIsLab(subj.is_lab);
@@ -246,9 +373,12 @@ export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) =>
     if (!activeSession) return;
     setBusy(true);
     setErrorMessage(null);
+    await stopAdvertising();
     try {
       const { session } = await apiCloseSession(activeSession.id);
       setActiveSession(prev => (prev ? { ...prev, status: session.status } : null));
+      setBleStatus('idle');
+      setBleMessage(null);
       setInfoMessage(`Session for Section ${activeSession.section} has ended.`);
     } catch (err) {
       setErrorMessage(
@@ -260,10 +390,18 @@ export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) =>
   };
 
   const handleResetToForm = () => {
+    stopAdvertising();
     setActiveSession(null);
     setRoster([]);
+    setBleStatus('idle');
+    setBleMessage(null);
     setErrorMessage(null);
     setInfoMessage(null);
+  };
+
+  const handleSignOut = async () => {
+    await stopAdvertising();
+    await signOut();
   };
 
   const remainingMs = activeSession
@@ -285,7 +423,7 @@ export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) =>
             <Text style={styles.brandSubtitle}>Student coordinator portal</Text>
           </View>
         </View>
-        <Pressable style={styles.signOutBtn} onPress={signOut}>
+        <Pressable style={styles.signOutBtn} onPress={handleSignOut}>
           <Text style={styles.signOutText}>Sign out</Text>
         </Pressable>
       </View>
@@ -304,7 +442,9 @@ export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) =>
 
         <Pressable style={styles.studentLink} onPress={onSwitchToStudentView}>
           <Text style={styles.studentLinkText}>
-            My attendance (Section {user?.section || '3'}) →
+            {user?.faceEnrolled
+              ? `My attendance (Section ${user?.section || '3'}) →`
+              : `Enroll my face & check in (Section ${user?.section || '3'}) →`}
           </Text>
         </Pressable>
 
@@ -444,6 +584,56 @@ export const CoordinatorScreen: React.FC<Props> = ({ onSwitchToStudentView }) =>
                   {currentSlotInfo.slot?.uuid || activeSession.roomCodeUuid || '—'}
                 </Text>
               </View>
+
+              {isOpen ? (
+                <View
+                  style={[
+                    styles.bleBanner,
+                    bleStatus === 'broadcasting'
+                      ? styles.bleBannerOk
+                      : bleStatus === 'idle'
+                      ? styles.bleBannerNeutral
+                      : styles.bleBannerWarn,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.bleBannerText,
+                      bleStatus === 'broadcasting'
+                        ? { color: theme.colors.success }
+                        : bleStatus === 'idle'
+                        ? { color: theme.colors.textSecondary }
+                        : { color: theme.colors.danger },
+                    ]}
+                  >
+                    {bleStatus === 'broadcasting'
+                      ? `● ${bleMessage || 'Broadcasting via Bluetooth'}`
+                      : bleMessage || 'Starting Bluetooth broadcast...'}
+                  </Text>
+                  {(bleStatus === 'bt_off' ||
+                    bleStatus === 'permission_denied' ||
+                    bleStatus === 'error') ? (
+                    <Pressable
+                      style={styles.bleActionBtn}
+                      onPress={() => {
+                        if (bleStatus === 'permission_denied' && bleBlocked) {
+                          Linking.openSettings().catch(() => {});
+                        } else {
+                          setBleRetryTick(t => t + 1);
+                        }
+                      }}
+                    >
+                      <Text style={styles.bleActionText}>
+                        {bleStatus === 'permission_denied'
+                          ? bleBlocked
+                            ? 'Open Settings'
+                            : 'Allow Permission'
+                          : 'Retry Broadcast'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
             </View>
 
             <View style={styles.countsGrid}>
@@ -888,4 +1078,39 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   modalCancelText: { fontSize: 15, fontWeight: '600', color: theme.colors.textPrimary },
+  bleBanner: {
+    borderRadius: theme.radii.control,
+    padding: 12,
+    borderWidth: 1,
+    gap: 8,
+  },
+  bleBannerOk: {
+    backgroundColor: theme.colors.successSoft,
+    borderColor: theme.colors.successBorder,
+  },
+  bleBannerWarn: {
+    backgroundColor: theme.colors.dangerSoft,
+    borderColor: theme.colors.dangerBorder,
+  },
+  bleBannerNeutral: {
+    backgroundColor: theme.colors.neutralPillBg,
+    borderColor: theme.colors.border,
+  },
+  bleBannerText: {
+    fontSize: 13,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  bleActionBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: theme.colors.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  bleActionText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
 });

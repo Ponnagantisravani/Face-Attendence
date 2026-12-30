@@ -1,7 +1,10 @@
 import {
   ActiveSession,
   ApiErrorPayload,
+  EnrollFaceResponse,
+  LivenessChallenge,
   LoginResponse,
+  MarkAttendanceResponse,
   SessionDashboardSummary,
   StudentAttendanceStats,
   Subject,
@@ -9,7 +12,7 @@ import {
 } from '../types/api';
 import { getApiBaseUrl, getAuthToken, getOrCreateDeviceId } from './storage';
 
-const REQUEST_TIMEOUT_MS = 10_000;
+const REQUEST_TIMEOUT_MS = 45_000;
 
 export class ApiError extends Error {
   status: number;
@@ -143,4 +146,59 @@ export async function apiGetSessionDashboard(sessionId: string): Promise<Session
 
 export async function apiGetMyAttendanceStats(): Promise<StudentAttendanceStats> {
   return request<StudentAttendanceStats>('/api/attendance/me/stats');
+}
+
+export async function apiRecordCheckInStage(
+  sessionId: string,
+  stage: 'CAMERA_NOT_OPENED'
+): Promise<{ recorded: boolean; stage: string; sessionId: string }> {
+  return request<{ recorded: boolean; stage: string; sessionId: string }>(
+    `/api/attendance/sessions/${sessionId}/status`,
+    {
+      method: 'POST',
+      body: { stage },
+    }
+  );
+}
+
+export async function apiUpdateDeviceToken(fcmToken: string): Promise<{ updated: boolean }> {
+  return request<{ updated: boolean }>('/api/auth/device-token', {
+    method: 'PUT',
+    body: { fcmToken },
+  });
+}
+
+export async function apiEnrollFace(params: {
+  consentAccepted: boolean;
+  embedding: number[];
+  modelVersion?: string;
+}): Promise<EnrollFaceResponse> {
+  return request<EnrollFaceResponse>('/api/attendance/enroll', {
+    method: 'POST',
+    body: {
+      consentAccepted: params.consentAccepted,
+      embedding: params.embedding,
+      modelVersion: params.modelVersion || 'mobilefacenet-v1',
+    },
+  });
+}
+
+export async function apiMarkAttendance(
+  sessionId: string,
+  params: {
+    roomCodeUuid: string;
+    embedding: number[];
+    livenessChallenge: LivenessChallenge;
+    livenessPassed: boolean;
+  }
+): Promise<MarkAttendanceResponse> {
+  return request<MarkAttendanceResponse>(`/api/attendance/sessions/${sessionId}/mark`, {
+    method: 'POST',
+    body: {
+      roomCodeUuid: params.roomCodeUuid,
+      embedding: params.embedding,
+      livenessChallenge: params.livenessChallenge,
+      livenessPassed: params.livenessPassed,
+    },
+  });
 }
