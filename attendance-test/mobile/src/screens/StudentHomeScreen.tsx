@@ -165,17 +165,25 @@ export const StudentHomeScreen: React.FC<Props> = ({ onBackToCoordinator }) => {
   useEffect(() => {
     const unsubBeacon = subscribeBleBeacons(beacon => {
       clearNotFoundTimer();
-      detectedBeaconRef.current = beacon;
-      setDetectedBeacon(beacon);
+      const prev = detectedBeaconRef.current;
+      const mergedBeacon: BleBeaconEvent = {
+        ...beacon,
+        sessionId:
+          beacon.sessionId ||
+          (prev && prev.section === beacon.section ? prev.sessionId : null),
+      };
+      detectedBeaconRef.current = mergedBeacon;
+      setDetectedBeacon(mergedBeacon);
       setLastSignalSecAgo(0);
       setScanState('found');
       setScanError(null);
 
-      if (beacon.sessionId && !reportedSessionsRef.current.has(beacon.sessionId)) {
-        reportedSessionsRef.current.add(beacon.sessionId);
-        apiRecordCheckInStage(beacon.sessionId, 'CAMERA_NOT_OPENED').catch(() => {
+      const sessionId = mergedBeacon.sessionId;
+      if (sessionId && !reportedSessionsRef.current.has(sessionId)) {
+        reportedSessionsRef.current.add(sessionId);
+        apiRecordCheckInStage(sessionId, 'CAMERA_NOT_OPENED').catch(() => {
           // Retry on next beacon packet if temporary network blip
-          reportedSessionsRef.current.delete(beacon.sessionId!);
+          reportedSessionsRef.current.delete(sessionId);
         });
       }
     });
@@ -441,6 +449,8 @@ export const StudentHomeScreen: React.FC<Props> = ({ onBackToCoordinator }) => {
               <Text style={styles.beaconHint}>
                 {isCurrentSessionMarked
                   ? '✓ Attendance marked Present for this session.'
+                  : !detectedBeacon.sessionId
+                  ? 'Class detected — waiting 1–2s for session details...'
                   : 'Ready — tap below for a quick blink or head-turn check.'}
               </Text>
             </View>
@@ -583,7 +593,7 @@ export const StudentHomeScreen: React.FC<Props> = ({ onBackToCoordinator }) => {
             )}
           </Pressable>
           <Text style={styles.phaseNote}>
-            On-device MobileFaceNet (192 values) • Random blink or head-turn • Zero photos saved
+            On-device MobileFaceNet (192 values) • Random blink or head-turn • Zero photos saved • v1.3
           </Text>
         </View>
 

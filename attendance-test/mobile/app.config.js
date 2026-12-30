@@ -2,7 +2,7 @@ export default {
   expo: {
     name: 'Attendance Test',
     slug: 'attendance-test',
-    version: '1.0.0',
+    version: '1.3.0',
     orientation: 'portrait',
     scheme: 'attendancetest',
     userInterfaceStyle: 'light',
@@ -16,6 +16,7 @@ export default {
     ],
     android: {
       package: 'com.attendancetest.app',
+      versionCode: 3,
       googleServicesFile: './google-services.json',
       permissions: [
         'android.permission.INTERNET',
