@@ -321,7 +321,7 @@ export const EnrollmentWindowView: React.FC = () => {
                       </td>
                       <td>
                         <span className={`status-badge ${s.mustChangePassword ? 'status-camera' : 'status-present'}`}>
-                          {s.mustChangePassword ? 'First-time' : 'Personal'}
+                          {s.mustChangePassword ? 'Default' : 'Active'}
                         </span>
                       </td>
                       <td>

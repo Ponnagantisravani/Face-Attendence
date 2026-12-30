@@ -128,7 +128,7 @@ async function createHttpTestServer({ nodeEnv = 'development' } = {}) {
       const u = users.get(studentId);
       if (!u) return null;
       u.password_hash = commonPasswordHash;
-      u.must_change_password = true;
+      u.must_change_password = false;
       u.password_changed_at = null;
       const auditLog = {
         id: crypto.randomUUID(),
@@ -142,7 +142,7 @@ async function createHttpTestServer({ nodeEnv = 'development' } = {}) {
         studentId,
         rollNumber: u.roll_number,
         passwordReset: true,
-        mustChangePassword: true,
+        mustChangePassword: false,
         auditLog,
       };
     },
@@ -507,12 +507,40 @@ async function api(baseUrl, path, { method = 'GET', token, deviceId, body } = {}
 test('HTTP end-to-end: login, device binding + faculty reset, coordinator-only start, rejections', async () => {
   const { server, baseUrl, sessions, attendanceService } = await createHttpTestServer();
   try {
+    const facLogin = await api(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'faculty1@college.test', password: 'TestPass123!' },
+    });
+    assert.equal(facLogin.status, 200);
+    const facToken = facLogin.data.token;
+
+    // Open Section 3 window for coordinator first login
+    const openWin3 = await api(baseUrl, '/api/attendance/enrollment-windows', {
+      method: 'POST',
+      token: facToken,
+      body: { section: '3' },
+    });
+    assert.equal(openWin3.status, 201);
+
     const coordLogin = await api(baseUrl, '/api/auth/login', {
       method: 'POST',
       deviceId: 'COORD-PHONE-1',
       body: { identifier: 'coord1@college.test', password: 'TestPass123!' },
     });
     assert.equal(coordLogin.status, 200);
+
+    await api(baseUrl, `/api/attendance/enrollment-windows/${openWin3.data.window.id}/close`, {
+      method: 'POST',
+      token: facToken,
+    });
+
+    // Open Section 1 window for student first login, rebind after reset, and enrollment
+    const openWin1 = await api(baseUrl, '/api/attendance/enrollment-windows', {
+      method: 'POST',
+      token: facToken,
+      body: { section: '1' },
+    });
+    assert.equal(openWin1.status, 201);
 
     const stuLogin = await api(baseUrl, '/api/auth/login', {
       method: 'POST',
@@ -530,19 +558,13 @@ test('HTTP end-to-end: login, device binding + faculty reset, coordinator-only s
     assert.equal(stuOtherPhone.status, 403);
     assert.equal(stuOtherPhone.data.code, 'DEVICE_MISMATCH');
 
-    const facLogin = await api(baseUrl, '/api/auth/login', {
-      method: 'POST',
-      body: { identifier: 'faculty1@college.test', password: 'TestPass123!' },
-    });
-    assert.equal(facLogin.status, 200);
-
-    // Faculty resets student001 device binding -> new phone allowed
+    // Faculty resets student001 device binding -> new phone allowed (window is open)
     const resetRes = await api(
       baseUrl,
       `/api/attendance/students/${stuLogin.data.user.id}/reset-device`,
       {
         method: 'POST',
-        token: facLogin.data.token,
+        token: facToken,
         body: { reason: 'Student replaced phone' },
       }
     );
@@ -557,15 +579,6 @@ test('HTTP end-to-end: login, device binding + faculty reset, coordinator-only s
 
     const stuToken = stuRebind.data.token;
     const coordToken = coordLogin.data.token;
-    const facToken = facLogin.data.token;
-
-    // Open Section 1 enrollment window so student can enroll face
-    const openWin = await api(baseUrl, '/api/attendance/enrollment-windows', {
-      method: 'POST',
-      token: facToken,
-      body: { section: '1' },
-    });
-    assert.equal(openWin.status, 201);
 
     // Enroll face
     const stuEmbedding = makeEmbedding(1);
@@ -890,14 +903,31 @@ test('Faculty can reset student face enrollment with reason + audit log, and coo
 test('Session auto-closes after 2-min expiry and coordinator can end early; new session for same section works after both', async () => {
   const { server, baseUrl, sessions, attendanceService } = await createHttpTestServer();
   try {
+    const facLogin = await api(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'faculty1@college.test', password: 'TestPass123!' },
+    });
+    const facToken = facLogin.data.token;
+
+    const w3 = await api(baseUrl, '/api/attendance/enrollment-windows', {
+      method: 'POST',
+      token: facToken,
+      body: { section: '3' },
+    });
     const coordLogin = await api(baseUrl, '/api/auth/login', {
       method: 'POST',
       deviceId: 'COORD-CLOSE-TEST',
       body: { identifier: 'coord1@college.test', password: 'TestPass123!' },
     });
-    const facLogin = await api(baseUrl, '/api/auth/login', {
+    await api(baseUrl, `/api/attendance/enrollment-windows/${w3.data.window.id}/close`, {
       method: 'POST',
-      body: { identifier: 'faculty1@college.test', password: 'TestPass123!' },
+      token: facToken,
+    });
+
+    await api(baseUrl, '/api/attendance/enrollment-windows', {
+      method: 'POST',
+      token: facToken,
+      body: { section: '1' },
     });
     const stuLogin = await api(baseUrl, '/api/auth/login', {
       method: 'POST',
@@ -906,7 +936,6 @@ test('Session auto-closes after 2-min expiry and coordinator can end early; new 
     });
 
     const coordToken = coordLogin.data.token;
-    const facToken = facLogin.data.token;
     const stuToken = stuLogin.data.token;
     const stuVec = makeEmbedding(5);
 
@@ -1016,15 +1045,33 @@ test('Live session statuses (Present, Camera not opened, Face mismatch, Not conn
       });
     }
 
+    const fac = await api(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'faculty1@college.test', password: 'TestPass123!' },
+    });
+
+    const w3 = await api(baseUrl, '/api/attendance/enrollment-windows', {
+      method: 'POST',
+      token: fac.data.token,
+      body: { section: '3' },
+    });
     const coord = await api(baseUrl, '/api/auth/login', {
       method: 'POST',
       deviceId: 'COORD-DEV',
       body: { identifier: 'coord1@college.test', password: 'TestPass123!' },
     });
-    const fac = await api(baseUrl, '/api/auth/login', {
+    await api(baseUrl, `/api/attendance/enrollment-windows/${w3.data.window.id}/close`, {
       method: 'POST',
-      body: { identifier: 'faculty1@college.test', password: 'TestPass123!' },
+      token: fac.data.token,
     });
+
+    const openWin1 = await api(baseUrl, '/api/attendance/enrollment-windows', {
+      method: 'POST',
+      token: fac.data.token,
+      body: { section: '1' },
+    });
+    assert.equal(openWin1.status, 201);
+
     const stu1 = await api(baseUrl, '/api/auth/login', {
       method: 'POST',
       deviceId: 'DEV-1',
@@ -1047,14 +1094,6 @@ test('Live session statuses (Present, Camera not opened, Face mismatch, Not conn
     assert.equal(emptyStats.data.totalSessions, 0);
     assert.equal(emptyStats.data.overallPercentage, null);
     assert.equal(emptyStats.data.subjects.length, 0);
-
-    // Open Section 1 enrollment window so stu1 & stu2 can enroll faces
-    const openWin1 = await api(baseUrl, '/api/attendance/enrollment-windows', {
-      method: 'POST',
-      token: fac.data.token,
-      body: { section: '1' },
-    });
-    assert.equal(openWin1.status, 201);
 
     // Enroll stu1 and stu2
     const vec1 = makeEmbedding(11);
@@ -1531,24 +1570,15 @@ test('15-min enrollment window, mandatory personal password, password reset audi
     assert.equal(wrongSecLogin.status, 403);
     assert.equal(wrongSecLogin.data.code, 'ENROLLMENT_WINDOW_CLOSED');
 
-    // Section 1 student logs in with common password during open window
+    // Section 1 student logs in with reusable default password during open window
     const stuLogin = await api(baseUrl, '/api/auth/login', {
       method: 'POST',
       deviceId: 'WIN-PHONE-1',
       body: { rollNumber: '324103210010', pin: '123456' },
     });
     assert.equal(stuLogin.status, 200);
-    assert.equal(stuLogin.data.user.mustChangePassword, true);
+    assert.equal(stuLogin.data.user.mustChangePassword, false);
     const stuToken = stuLogin.data.token;
-
-    // Must enroll face BEFORE setting personal password
-    const earlyPw = await api(baseUrl, '/api/auth/set-password', {
-      method: 'POST',
-      token: stuToken,
-      body: { newPassword: 'MyOwnPassword99' },
-    });
-    assert.equal(earlyPw.status, 403);
-    assert.equal(earlyPw.data.code, 'FACE_ENROLLMENT_REQUIRED');
 
     // Enroll face succeeds while Section 1 window is open
     const stuVec = makeEmbedding(88);
@@ -1558,24 +1588,6 @@ test('15-min enrollment window, mandatory personal password, password reset audi
       body: { consentAccepted: true, embedding: stuVec },
     });
     assert.equal(stuEnroll.status, 201);
-
-    // Setting password equal to common password rejected
-    const sameAsCommon = await api(baseUrl, '/api/auth/set-password', {
-      method: 'POST',
-      token: stuToken,
-      body: { newPassword: '123456' },
-    });
-    assert.equal(sameAsCommon.status, 400);
-    assert.equal(sameAsCommon.data.code, 'PASSWORD_SAME_AS_COMMON');
-
-    // Setting personal password succeeds
-    const setPwOk = await api(baseUrl, '/api/auth/set-password', {
-      method: 'POST',
-      token: stuToken,
-      body: { newPassword: 'MyOwnPassword99' },
-    });
-    assert.equal(setPwOk.status, 200);
-    assert.equal(setPwOk.data.mustChangePassword, false);
 
     // Auto-close simulation: expire Section 1 window -> Section 3 can now open!
     enrollmentWindows[0].expires_at = new Date(Date.now() - 1000);
@@ -1587,16 +1599,32 @@ test('15-min enrollment window, mandatory personal password, password reset audi
     assert.equal(win3.status, 201);
     assert.equal(win3.data.window.section, '3');
 
-    // Student with personal password can STILL log in even though Section 1 window closed
-    const stuLater = await api(baseUrl, '/api/auth/login', {
+    // Bound student can STILL log in repeatedly with default password even AFTER Section 1 window closed
+    const stuAgain1 = await api(baseUrl, '/api/auth/login', {
       method: 'POST',
       deviceId: 'WIN-PHONE-1',
-      body: { rollNumber: '324103210010', password: 'MyOwnPassword99' },
+      body: { rollNumber: '324103210010', password: '123456' },
     });
-    assert.equal(stuLater.status, 200);
-    assert.equal(stuLater.data.user.mustChangePassword, false);
+    assert.equal(stuAgain1.status, 200);
+    assert.equal(stuAgain1.data.user.mustChangePassword, false);
 
-    // Coordinator signs in during Section 3 window & enrolls face
+    const stuAgain2 = await api(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      deviceId: 'WIN-PHONE-1',
+      body: { rollNumber: '324103210010', password: '123456' },
+    });
+    assert.equal(stuAgain2.status, 200);
+
+    // Different unbound phone still blocked by DEVICE_MISMATCH
+    const stuOther = await api(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      deviceId: 'WIN-PHONE-OTHER',
+      body: { rollNumber: '324103210010', password: '123456' },
+    });
+    assert.equal(stuOther.status, 403);
+    assert.equal(stuOther.data.code, 'DEVICE_MISMATCH');
+
+    // Coordinator signs in during Section 3 window with reusable default password & enrolls face
     const coordLogin = await api(baseUrl, '/api/auth/login', {
       method: 'POST',
       deviceId: 'WIN-COORD-PHONE',
@@ -1611,24 +1639,7 @@ test('15-min enrollment window, mandatory personal password, password reset audi
       body: { consentAccepted: true, embedding: coordVec },
     });
 
-    // Session start blocked until coordinator changes common password
-    const blockedStart = await api(baseUrl, '/api/attendance/sessions', {
-      method: 'POST',
-      token: coordToken,
-      body: { subjectId: '11111111-1111-1111-1111-111111111111', section: '3' },
-    });
-    assert.equal(blockedStart.status, 403);
-    assert.equal(blockedStart.data.code, 'PASSWORD_CHANGE_REQUIRED');
-
-    // Coordinator sets personal password -> closes window early -> starts session
-    assert.equal(
-      (await api(baseUrl, '/api/auth/set-password', {
-        method: 'POST',
-        token: coordToken,
-        body: { newPassword: 'CoordPassword!23' },
-      })).status,
-      200
-    );
+    // Close window early
     assert.equal(
       (await api(baseUrl, `/api/attendance/enrollment-windows/${win3.data.window.id}/close`, {
         method: 'POST',
@@ -1637,6 +1648,7 @@ test('15-min enrollment window, mandatory personal password, password reset audi
       200
     );
 
+    // Coordinator can IMMEDIATELY start a session with the default password (no forced change)
     const coordSess = await api(baseUrl, '/api/attendance/sessions', {
       method: 'POST',
       token: coordToken,
@@ -1686,14 +1698,14 @@ test('15-min enrollment window, mandatory personal password, password reset audi
       403
     );
 
-    // Faculty resets student password with mandatory reason -> writes password_reset_audit_logs
+    // Faculty resets student password to reusable default with mandatory reason -> writes password_reset_audit_logs
     const pwReset = await api(baseUrl, `/api/attendance/students/${stuSec1Id}/reset-password`, {
       method: 'POST',
       token: facToken,
       body: { reason: 'Student forgot password' },
     });
     assert.equal(pwReset.status, 200);
-    assert.equal(pwReset.data.mustChangePassword, true);
+    assert.equal(pwReset.data.mustChangePassword, false);
     assert.equal(passwordResetAuditLogs.length, 1);
     assert.equal(passwordResetAuditLogs[0].reason, 'Student forgot password');
   } finally {

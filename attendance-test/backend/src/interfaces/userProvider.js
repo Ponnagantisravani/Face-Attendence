@@ -196,7 +196,7 @@ class PostgresUserProvider {
          SET password_hash = $2,
              pin_hash = NULL,
              pin_used_at = NULL,
-             must_change_password = TRUE,
+             must_change_password = FALSE,
              password_changed_at = NULL
          WHERE id = $1`,
         [studentId, commonPasswordHash]
@@ -213,7 +213,7 @@ class PostgresUserProvider {
         studentId: student.id,
         rollNumber: student.roll_number,
         passwordReset: true,
-        mustChangePassword: true,
+        mustChangePassword: false,
         auditLog: audit.rows[0],
       };
     });

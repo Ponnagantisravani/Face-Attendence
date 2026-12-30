@@ -148,19 +148,6 @@ class AttendanceService {
       throw new HttpError(403, 'Only the DEMO coordinator can start DEMO section sessions.', 'DEMO_COORDINATOR_ONLY');
     }
 
-    const coordHasFaculty = Boolean(
-      coordinator &&
-        (coordinator.role === 'faculty' ||
-          (Array.isArray(coordinator.roles) && coordinator.roles.includes('faculty')))
-    );
-    if (!coordHasFaculty && coordinator?.must_change_password) {
-      throw new HttpError(
-        403,
-        'Set your personal password before starting an attendance session.',
-        'PASSWORD_CHANGE_REQUIRED'
-      );
-    }
-
     const subject = await this.userProvider.findSubjectById(subjectId);
     if (!subject) {
       throw new HttpError(404, 'Subject not found.', 'SUBJECT_NOT_FOUND');
@@ -445,17 +432,6 @@ class AttendanceService {
     if (!cleanDeviceId) {
       await this._recordFailure(studentId, sessionId, 'DEVICE_ID_REQUIRED', null, currentTime);
       throw new HttpError(400, 'deviceId (body.deviceId or x-device-id header) is required.', 'DEVICE_ID_REQUIRED');
-    }
-
-    const stuHasFaculty = Boolean(
-      user.role === 'faculty' || (Array.isArray(user.roles) && user.roles.includes('faculty'))
-    );
-    if (!stuHasFaculty && user.must_change_password) {
-      throw new HttpError(
-        403,
-        'Set your personal password before marking attendance.',
-        'PASSWORD_CHANGE_REQUIRED'
-      );
     }
     if (user?.bound_device_id && user.bound_device_id !== cleanDeviceId) {
       await this._recordFailure(studentId, sessionId, 'DEVICE_MISMATCH', null, currentTime);

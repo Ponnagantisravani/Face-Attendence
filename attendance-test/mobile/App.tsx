@@ -10,12 +10,10 @@ import { LoginScreen } from './src/screens/LoginScreen';
 import { CoordinatorScreen } from './src/screens/CoordinatorScreen';
 import { StudentHomeScreen } from './src/screens/StudentHomeScreen';
 import { FaceEnrollmentScreen } from './src/screens/FaceEnrollmentScreen';
-import { SetPasswordScreen } from './src/screens/SetPasswordScreen';
 
 type RootStackParamList = {
   Login: undefined;
   FaceEnroll: undefined;
-  SetPassword: undefined;
   Coordinator: undefined;
   StudentHome: undefined;
 };
@@ -39,7 +37,6 @@ function AppNavigator() {
   const isCoordinator =
     Boolean(user) && (user!.role === 'coordinator' || Boolean(user!.roles?.includes('coordinator')));
   const needsFaceEnrollment = Boolean(user) && !user!.faceEnrolled;
-  const needsPasswordChange = Boolean(user) && !isFaculty && Boolean(user!.mustChangePassword);
 
   return (
     <NavigationContainer>
@@ -50,8 +47,6 @@ function AppNavigator() {
           <Stack.Screen name="FaceEnroll">
             {() => <FaceEnrollmentScreen />}
           </Stack.Screen>
-        ) : !isFaculty && needsPasswordChange ? (
-          <Stack.Screen name="SetPassword" component={SetPasswordScreen} />
         ) : isCoordinator && !coordinatorInStudentMode ? (
           <Stack.Screen name="Coordinator">
             {() => (

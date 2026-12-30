@@ -123,7 +123,7 @@ function createAuthRouter({ userProvider, attendanceRepository, loginRateLimiter
         const candidateSecret = candidateSecretInput;
         const requiresWindowForFirstLogin =
           !hasFaculty &&
-          Boolean(user.must_change_password) &&
+          !boundDeviceId &&
           user.section !== 'DEMO' &&
           typeof attendanceRepository.getOpenEnrollmentWindowForSection === 'function';
 
@@ -216,7 +216,7 @@ function createAuthRouter({ userProvider, attendanceRepository, loginRateLimiter
           consentGiven: Boolean(user.consent_given_at),
           faceEnrolled,
           deviceBound: Boolean(boundDeviceId),
-          mustChangePassword: Boolean(user.must_change_password) && !hasFaculty,
+          mustChangePassword: false,
         },
       });
     } catch (err) {
@@ -298,7 +298,7 @@ function createAuthRouter({ userProvider, attendanceRepository, loginRateLimiter
           consentGiven: Boolean(user.consent_given_at),
           faceEnrolled,
           deviceBound: Boolean(user.bound_device_id),
-          mustChangePassword: Boolean(user.must_change_password) && !hasFaculty,
+          mustChangePassword: false,
         },
       });
     } catch (err) {

@@ -130,7 +130,7 @@ export const CorrectionModal: React.FC<Props> = ({ sessionId, student, onClose, 
     try {
       await resetStudentPassword(student.studentId, reason.trim());
       setSuccessMsg(
-        'Password reset to first-time enrollment state. Student must sign in during an open enrollment window and set a new personal password.'
+        'Password reset to the default reusable password. Action logged in audit trail.'
       );
       setReason('');
       onUpdated();
@@ -289,7 +289,7 @@ export const CorrectionModal: React.FC<Props> = ({ sessionId, student, onClose, 
               disabled={busy}
               onClick={handleResetPassword}
             >
-              {busy ? 'Resetting...' : 'Reset password to first-time state'}
+              {busy ? 'Resetting...' : 'Reset to default password'}
             </button>
           )}
         </div>

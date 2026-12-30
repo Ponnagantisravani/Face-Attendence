@@ -127,7 +127,7 @@ export const LoginScreen: React.FC = () => {
               <View style={styles.fieldGroup}>
                 <View style={styles.labelRow}>
                   <Text style={styles.label}>Password</Text>
-                  <Text style={styles.labelTag}>required on first login</Text>
+                  <Text style={styles.labelTag}>reusable default password</Text>
                 </View>
                 <TextInput
                   style={[styles.input, pinRequiredHint && styles.inputHighlight]}
@@ -141,7 +141,7 @@ export const LoginScreen: React.FC = () => {
                   editable={!submitting}
                 />
                 <Text style={styles.helperText}>
-                  First login requires an open 15-minute enrollment window for your section. After face enrollment you must set your own password.
+                  First login on a new phone requires an open 15-minute enrollment window for your section. After that, you can sign in anytime on this bound phone.
                 </Text>
               </View>
 
